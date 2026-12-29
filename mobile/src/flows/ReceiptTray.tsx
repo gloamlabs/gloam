@@ -251,7 +251,9 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
   const cents = `$${usd(move.usd).whole}.${usd(move.usd).cents}`;
   const covered = sealed || move.hiddenAmount;
   const front =
-    move.account || linkTaken
+    move.across
+      ? 'Both coins and both amounts'
+      : move.account || linkTaken
       ? undefined
       : move.claimed
         ? `@${move.claimed}`
@@ -367,7 +369,7 @@ function Receipt({ move, sealed, onClose }: { move: Move; sealed: boolean; onClo
         {move.kind === 'swap' && move.gave ? <Fact label="Gave" value={sealed ? 'Hidden' : `${move.gave.amount} ${move.gave.symbol}${move.gave.network ? ` on ${move.gave.network}` : ''}`} /> : null}
         {/* A move read from the network's history: its fee isn't known, so there's no line for it. */}
         {fee === null ? null : <Fact label="Fee" value={fee} />}
-        {move.account?.got && !sealed && move.account.fee !== 'Free' ? <Fact label="They got" value={move.account.got} /> : null}
+        {move.account?.got && move.kind !== 'swap' && !sealed && move.account.fee !== 'Free' ? <Fact label="They got" value={move.account.got} /> : null}
         {move.kind === 'cashout' && !sealed && !move.account && !move.crossing?.got ? <Fact label="They got" value={`$${usd(move.usd - cashOutFee(move.usd)).whole}.${usd(move.usd - cashOutFee(move.usd)).cents}`} /> : null}
         {move.note ? <Fact label="Note" value={move.note} /> : null}
         {move.parts ? <Fact label="Payment parts" value={`${move.parts.received} of ${move.parts.count} ${move.parts.complete ? 'confirmed' : 'received so far'}`} /> : null}

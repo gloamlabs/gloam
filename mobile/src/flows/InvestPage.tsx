@@ -18,9 +18,10 @@ import { HowItsGoing, type CoinStanding } from '@/flows/HowItsGoing';
 import { SwapFlow, type Trade } from '@/flows/SwapFlow';
 import { useActivity } from '@/activity';
 import { ways, weekLines, wentBy, type Market, type Span } from '@/money/coinMarkets';
-import { sellsAcross } from '@/money/farBuy';
+import { buysAcross, sellsAcross } from '@/money/farBuy';
+import { useChains } from '@/money/chains/ChainsProvider';
 import { useMoney } from '@/money/MoneyProvider';
-import { costOf, sharesOf, soldAcross } from '@/money/portfolio';
+import { coinTrack, costOf, sharesOf, tradedAcross } from '@/money/portfolio';
 import { useRows } from '@/money/rows';
 import { tokenLogo } from '@/money/tokenLogo';
 import { useMarkets } from '@/money/useMarkets';
@@ -85,9 +86,11 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
   const market = (s: string | null) => markets?.find((m) => m.symbol === s);
   // With nothing held the lines are the first coin's, so the page says something on the first day too.
   const one = held.length ? undefined : markets?.[0];
-  const track = useMemo(() => (network ? (money.track?.filter((p) => p.network === network) ?? null) : money.track), [money.track, network]);
   const { moves } = useActivity();
-  const trades = useMemo(() => [...(money.trades ?? []), ...soldAcross(moves)].filter((t) => !network || t.network === network).sort((a, b) => a.at - b.at), [money.trades, moves, network]);
+  const chains = useChains();
+  // The vaults' record of every coin, and the private accounts' own.
+  const track = useMemo(() => (money.track ? [...money.track, ...coinTrack(chains.moves)].filter((p) => !network || p.network === network) : null), [money.track, chains.moves, network]);
+  const trades = useMemo(() => [...(money.trades ?? []), ...tradedAcross(moves)].filter((t) => !network || t.network === network).sort((a, b) => a.at - b.at), [money.trades, moves, network]);
   const past = useWorth(held, track, markets, span);
   const worth = !one && past.state === 'ready' ? past.worth : null;
   const week = one && one.week.length > 1 ? one.week : null;
@@ -106,7 +109,9 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
     const price = h?.units ? h.usd / h.units : market(s)?.usd;
     return price && track ? costOf(s, h, price, track, trades) : { cost: null, sold: null };
   };
-  const sold = (markets ?? []).filter((m) => tradable?.has(m.symbol) && (!m.held || held.some((h) => h.symbol === m.symbol)));
+  /** Bought where it trades, or, for SOL, by moving cash to it. */
+  const buyable = (s: string) => Boolean(tradable?.has(s) || (tradable?.size && buysAcross(s)));
+  const sold = (markets ?? []).filter((m) => buyable(m.symbol) && (!m.held || held.some((h) => h.symbol === m.symbol)));
   /** The held ones that sell where they are: a coin trades on a network or two, not on every one it can be held on. SOL is sold by moving it across. */
   const sells = held.filter((h) => h.on.some((o) => tradable?.get(h.symbol)?.includes(o.network) || (tradable?.size && sellsAcross(o.network, h.symbol))) && market(h.symbol));
   const look = (symbol: string) => {
@@ -140,9 +145,9 @@ export function InvestPage({ sealed, onSeal, onClose, onSend, onAdd, network, co
         onClose={onClose}
         onBack={() => setStep('hold')}
         onSend={onSend}
-        onBuy={tradable?.has(looking.symbol) ? () => trade('buy', looking.symbol, 'coin') : undefined}
+        onBuy={buyable(looking.symbol) ? () => trade('buy', looking.symbol, 'coin') : undefined}
         onSell={sellable ? () => trade('sell', looking.symbol, 'coin') : undefined}
-        closed={tradable && !tradable.has(looking.symbol) ? `${looking.name} can’t be bought here yet` : tradable && holds && !sellable ? `${looking.symbol} on ${holds.on.map((o) => o.network).join(' and ')} can’t be sold here yet` : undefined}
+        closed={tradable && !buyable(looking.symbol) ? `${looking.name} can’t be bought here yet` : tradable && holds && !sellable ? `${looking.symbol} on ${holds.on.map((o) => o.network).join(' and ')} can’t be sold here yet` : undefined}
       />
     );
   }

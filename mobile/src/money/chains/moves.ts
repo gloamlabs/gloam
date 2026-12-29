@@ -57,9 +57,10 @@ export type ChainMoveRecord = {
   tx: string;
   /**
    * out: a payment; cashout: to a public address; claim: a claim link claimed
-   * into this account; link: a claim link this account made.
+   * into this account; link: a claim link this account made; add: a coin
+   * bought into this account (money/farBuy), made private.
    */
-  kind: 'out' | 'cashout' | 'claim' | 'link';
+  kind: 'out' | 'cashout' | 'claim' | 'link' | 'add';
   /** The listed asset's id (CHAIN_ASSETS). */
   asset: string;
   /**
@@ -93,6 +94,8 @@ export type ChainMoveRecord = {
   net?: number;
   /** Solana and Starknet: a cash out that is the first step of a buy on another network (money/farBuy): which buy, and where its money lands. */
   trip?: { id: string; land: string };
+  /** An add: what the coin was bought with, in base units, and where that was. */
+  paid?: { symbol: string; network: string; amount: string; decimals: number };
   /**
    * Solana: a cash out that lands on another network (./solanaOut): which one, and
    * the bridge's order for it. `to` is then the address there, `got` what the
@@ -110,12 +113,16 @@ export type ChainMoveRecord = {
 };
 
 const DIGITS = /^\d+$/;
-const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link']);
+const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link', 'add']);
 const LINK: Record<ChainKey, RegExp> = {
   solana: /^https:\/\/[^\s#]+\/c#sol=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
   starknet: /^https:\/\/[^\s#]+\/c#sn=[1-9A-HJ-NP-Za-km-z]{20,90}$/,
   stellar: /^https:\/\/[^\s#]+\/c#xlm=[1-9A-HJ-NP-Za-km-z]{16,200}$/,
 };
+
+function isPaid(p: Partial<NonNullable<ChainMoveRecord['paid']>> | null): boolean {
+  return Boolean(p && typeof p.symbol === 'string' && /^[A-Za-z0-9.]{1,12}$/.test(p.symbol) && typeof p.network === 'string' && p.network && p.network.length <= 40 && typeof p.amount === 'string' && DIGITS.test(p.amount) && Number.isInteger(p.decimals) && p.decimals! >= 0 && p.decimals! <= 18);
+}
 
 /** An order as it is written down: every part of it is shown, asked about or linked to later. */
 function isCross(c: Partial<NonNullable<ChainMoveRecord['cross']>> | null): boolean {
@@ -140,7 +147,8 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.usd !== null && (typeof r.usd !== 'number' || !Number.isFinite(r.usd) || r.usd < 0)) return false;
   if (r.pending !== undefined && (typeof r.pending?.blockhash !== 'string' || !r.pending.blockhash)) return false;
   if (r.first !== undefined && typeof r.first !== 'boolean') return false;
-  if (r.trip !== undefined && ((r.chain !== 'solana' && r.chain !== 'starknet') || r.kind !== 'cashout' || !/^0x[0-9a-fA-F]{64}$/.test(r.trip?.id ?? '') || typeof r.trip.land !== 'string' || !r.trip.land || r.trip.land.length > 40)) return false;
+  if (r.trip !== undefined && ((r.chain !== 'solana' && r.chain !== 'starknet') || (r.kind !== 'cashout' && r.kind !== 'add') || !/^0x[0-9a-fA-F]{64}$/.test(r.trip?.id ?? '') || typeof r.trip.land !== 'string' || !r.trip.land || r.trip.land.length > 40)) return false;
+  if (r.kind === 'add' ? r.chain !== 'solana' || r.trip === undefined || !isPaid(r.paid ?? null) : r.paid !== undefined) return false;
   if (r.cross !== undefined && (r.chain !== 'solana' || r.kind !== 'cashout' || r.trip !== undefined || !isCross(r.cross))) return false;
   if (r.net !== undefined && (r.chain !== 'starknet' || r.kind !== 'cashout' || !outChain(r.net))) return false;
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;
@@ -248,6 +256,7 @@ const short = shortAddress;
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net' | 'cross'>): string {
+  if (r.kind === 'add') return 'Your Solana account and both amounts are public, so they can be matched. Which private balance paid is not, nor what you do with it after.';
   if (r.cross) return `Your private account, the amount and the address on ${r.cross.land} are public.`;
   const there = outChain(r.net);
   if (there) return `The amount and the address on ${there.name} are public. Which private account it came from is not.`;
@@ -284,17 +293,19 @@ export const moveIdOf = (r: Pick<ChainMoveRecord, 'chain' | 'tx'>): string => `a
 export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Move {
   const asset = CHAIN_ASSETS[r.chain].find((a) => a.id === r.asset)!;
   const tokens = (u: string) => `${unitsText(BigInt(u), asset.decimals, asset.stable)} ${asset.symbol}`;
-  const whole = Number(BigInt(r.amount)) / 10 ** asset.decimals;
+  // What was at the address before a coin was bought into it went private with it, and isn't part of the buy.
+  const whole = Number(BigInt(r.kind === 'add' ? r.got : r.amount)) / 10 ** asset.decimals;
   const usd = asset.stable ? whole : r.usd ?? (price !== undefined ? whole * price : null);
   const fee = BigInt(r.fee);
   const there = outChain(r.net);
   const cross = r.cross;
   const land = there?.name ?? cross?.land;
   const coin: Coin = asset.symbol === 'USDT' ? 'USDT' : 'USDC';
+  const paid = r.paid ? { symbol: r.paid.symbol, amount: ofCoin(BigInt(r.paid.amount), r.paid.decimals, r.paid.symbol), network: r.paid.network, units: Number(BigInt(r.paid.amount)) / 10 ** r.paid.decimals } : null;
   return {
     id: moveIdOf(r),
     kind: r.kind === 'claim' ? 'in' : r.kind === 'link' ? 'out' : r.kind,
-    who: r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${land ? ` on ${land}` : ''}` : short(r.to),
+    who: r.kind === 'add' ? `Bought ${asset.symbol}` : r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${land ? ` on ${land}` : ''}` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),
@@ -302,13 +313,15 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
     symbol: asset.symbol,
     network: CHAIN_NETWORK[r.chain],
     ...(r.trip ? { trip: r.trip.id } : {}),
+    ...(asset.stable ? {} : { units: whole }),
+    ...(paid ? { gave: paid } : {}),
     // A coin that left to be sold: what the sale's row says was given.
-    ...(r.trip && !asset.stable ? { gave: { symbol: asset.symbol, amount: ofCoin(BigInt(r.amount), asset.decimals, asset.symbol), network: CHAIN_NETWORK[r.chain], units: whole } } : {}),
+    ...(r.trip && r.kind === 'cashout' && !asset.stable ? { gave: { symbol: asset.symbol, amount: ofCoin(BigInt(r.amount), asset.decimals, asset.symbol), network: CHAIN_NETWORK[r.chain], units: whole } } : {}),
     ...(there ? { crossing: { chain: there.name, symbol: asset.symbol, got: r.got, decimals: asset.decimals } } : {}),
     ...(cross ? { crossing: { chain: cross.land, order: cross.order, address: cross.address, symbol: cross.symbol, got: cross.got, decimals: cross.decimals, ...(cross.end ? { end: cross.end } : {}), ...(cross.tx ? { tx: cross.tx } : {}) } } : {}),
     ...(r.pending ? { state: 'arriving' as const, eta: 'Confirming on Solana' } : {}),
     account: {
-      fee: fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
+      fee: r.kind === 'add' ? '0.5%, plus the bridge’s' : fee === 0n ? 'Free' : r.chain !== 'starknet' ? `${tokens(r.fee)} (0.5%)` : tokens(r.fee),
       got: cross ? `${cross.end === 'done' ? '' : 'About '}${unitsText(BigInt(cross.got), cross.decimals, true)} ${cross.symbol} on ${cross.land}` : `${tokens(r.got)}${there ? ` on ${there.name}` : ''}`,
       explorer: r.explorer,
       sees: seenBy(r),

@@ -20,7 +20,7 @@ const DAY = 86_400_000;
 const CLOSE = (usd: number) => Math.max(1, usd * 0.02);
 
 /** What a settled payment did to an account's balance, in dollars. Null when its amount isn't known on this phone. */
-function change(m: Move): number | null {
+export function change(m: Move): number | null {
   // Taken back by whoever sent it before it was accepted, or a link of ours that came home: it never counted.
   if (m.account?.back || m.account?.link?.used === 'taken') return 0;
   // A swap turns one coin into another.

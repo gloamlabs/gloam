@@ -8,13 +8,13 @@ import type { ChainAccount } from './ChainsProvider';
 
 /**
  * Accounts whose money at their own address is being made private by itself: USDC brought to
- * Starknet, or money a bridge is giving back to Solana after a buy that couldn't happen. No
- * button offers to do it a second time.
+ * Starknet, SOL being bought, or money a bridge is giving back to Solana after a buy that
+ * couldn't happen. No button offers to do it a second time.
  */
 export function useBeingAdded(): ReadonlySet<string> {
   const bringing = useBringing();
   const { list } = useFarBuys();
-  return useMemo(() => new Set([...bringing, ...list.flatMap((r) => (r.from.solana && !r.end ? [r.from.solana.id] : []))]), [bringing, list]);
+  return useMemo(() => new Set([...bringing, ...list.flatMap((r) => (r.end ? [] : [r.from.solana?.id, r.into?.id].filter((x) => x !== undefined)))]), [bringing, list]);
 }
 
 /** Under this, Starknet's fee takes about all of it, so Home doesn't ask. */

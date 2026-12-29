@@ -92,6 +92,9 @@ export const BRIDGE_LANDS: readonly BridgeLand[] = [
   { chainId: 99901, name: 'Elysium', key: 'elysium-mainnet', symbol: 'USDC', token: '0xb47c4C8F73F009CC0C0d3f92B388d13E293F0B65' },
 ];
 
+/** SOL in a private account on Solana, bought by moving cash there (./farBuy). The account is Solana's own kind, so it isn't one of the vault networks above. */
+export const SOL_LANDS: BridgeLand = { chainId: SOLANA_ID, name: 'Solana', key: 'solana', symbol: 'SOL', token: 'sol' };
+
 /** Whether a source is a network Gloam lives on, where money sent to the Gloam wallet needs no bridge. */
 export const onGloam = (s: Pick<BridgeSource, 'id'>): boolean => BRIDGE_LANDS.some((l) => l.chainId === s.id);
 
@@ -193,6 +196,46 @@ export async function requestBridgeQuote(a: BridgeAsk): Promise<BridgeQuote> {
   const json = res.json as { ok?: boolean; data?: BridgeQuote; error?: { message?: string } } | null;
   if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "The bridge couldn't make a route right now. Try again.");
   const problem = quoteProblem(json.data, a);
+  if (problem) throw new Error(problem);
+  return json.data;
+}
+
+/** An order that lands as SOL at a private account's own address on Solana (web SolanaBridgeQuote). */
+export type SolQuote = Omit<BridgeQuote, 'tx' | 'send' | 'receive'> & {
+  evmTxs: unknown;
+  send: Omit<BridgeQuote['send'], 'chain'>;
+  receive: { amount: string; minimum: string; symbol: string; assetId: string; decimals: number; usd?: number | null };
+  refundTo: string;
+};
+/** `account`: the private account's own address. `refundTo`: the Gloam wallet, on the network it leaves. */
+export type SolAsk = { from: BridgeSource; coin: BridgeCoin; amount: string; account: string; refundTo: string };
+
+/** Why this answer must not be used for this order, or null: the same as quoteProblem, for SOL. A price alone names no address. */
+export function solQuoteProblem(q: SolQuote, a: SolAsk, preview: boolean): string | null {
+  const off = "The bridge's answer didn't match what you asked for. Nothing was sent. Try again.";
+  if (!/^0x[0-9a-fA-F]{64}$/.test(q.requestId) || q.evmTxs) return off;
+  if (Number(q.send?.chainId) !== a.from.id || q.send.symbol !== a.coin.symbol || q.send.amount !== a.amount.trim()) return off;
+  if (q.receive?.assetId !== SOL_LANDS.token || q.receive.symbol !== SOL_LANDS.symbol || q.receive.decimals !== 9 || !/^\d+(\.\d{1,9})?$/.test(q.receive.amount)) return off;
+  if (preview) return null;
+  if (!isAddress(q.depositAddress, { strict: false }) || q.depositAddress.toLowerCase() === a.refundTo.toLowerCase() || q.refundTo.toLowerCase() !== a.refundTo.toLowerCase()) return off;
+  return null;
+}
+
+/** Ask gloam.trade for a deposit address whose money lands as SOL at a private account on Solana. `preview`: only its price, which opens no address. */
+export async function requestSolQuote(a: SolAsk, preview = false): Promise<SolQuote> {
+  let res: TimedReply;
+  try {
+    res = await timedFetch(`${GLOAM_ORIGIN}/api/bridge/solana`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chainId: a.from.id, symbol: a.coin.symbol, asset: SOL_LANDS.token, amount: a.amount.trim(), recipient: a.account, refundTo: a.refundTo, ...(preview ? { preview: true } : {}) }),
+    });
+  } catch {
+    throw new Error("Couldn't reach the bridge. Check your connection and try again.");
+  }
+  const json = res.json as { ok?: boolean; data?: SolQuote; error?: { message?: string } } | null;
+  if (!res.ok || !json?.ok || !json.data) throw new Error(json?.error?.message ?? "The bridge couldn't make a route right now. Try again.");
+  const problem = solQuoteProblem(json.data, a, preview);
   if (problem) throw new Error(problem);
   return json.data;
 }

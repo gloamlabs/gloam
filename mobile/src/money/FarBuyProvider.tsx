@@ -13,7 +13,7 @@ import { MONEY_LIVE } from '@/data/mode';
 
 import { chains as engine } from './chains';
 import { useChains, type Chains } from './chains/ChainsProvider';
-import { backByHand, farBuyKey, farMove, followFar, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
+import { backByHand, crowded, farBuyKey, farMove, followFar, openAt, parseFarBuys, withFarBuy, type FarBuy, type FarDone } from './farBuy';
 import { farBuyOf, farDeps, maybeWent, type FarPlan, type FarPort, type SolanaPort, type StarknetPort } from './farBuyPlan';
 import { useMoney } from './MoneyProvider';
 
@@ -45,7 +45,17 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The Solana side of a trip, done by the account it leaves from. */
 const solanaPort = (chains: Chains): SolanaPort => ({
   at: engine.solana.at,
-  putBack: async (id, asset) => void (await chains.act(id, () => engine.solana.putBack(id, asset))),
+  putBack: async (r) => {
+    const { id, address, asset } = openAt(r)!;
+    const got = await chains.act(id, () => engine.solana.putBack(id, asset));
+    if (got.state === 'none') return;
+    // A coin bought here: what it was paid with is known only now, and kept with the add.
+    if (r.into && asset === r.to.asset)
+      await chains
+        .remember(id, { v: 1, chain: 'solana', kind: 'add', tx: got.signature, asset, amount: got.amount, got: r.landed ?? got.amount, fee: '0', to: address, at: Date.now(), explorer: got.explorer, usd: Number(formatUnits(BigInt(r.from.amount), r.from.decimals)), trip: { id: r.id, land: r.to.network }, paid: { symbol: r.from.symbol, network: r.from.network, amount: r.from.amount, decimals: r.from.decimals }, ...(got.state === 'landed' ? {} : { pending: { blockhash: got.blockhash } }) })
+        .catch(() => {});
+    if (got.state === 'pending') throw new Error("Solana hasn't confirmed it yet. It may still go through.");
+  },
 });
 
 const starknetPort: StarknetPort = { delivery: engine.starknet.delivery };
@@ -170,6 +180,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
     return async (plan) => {
       if (port.account.toLowerCase() !== owner) throw new Error('Your wallet changed. Go back and try again.');
       let r = farBuyOf(plan, owner);
+      if (crowded(listRef.current, r)) throw new Error('Your last SOL trade is still on its way. Start this one once it’s done.');
       sending.current.add(r.id);
       try {
         // Written down before anything leaves, so the money is never on its way with nobody following it.
@@ -209,7 +220,7 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
       if (!who) return;
       setEnded(({ [id]: _, ...rest }) => rest);
       // Without its end it is picked up again from there.
-      change(who, (l) => l.map((x) => (x.id === id && x.end?.state === 'address' ? { ...x, end: undefined, stage: 'returning' as const, since: Date.now() } : x))).catch(() => {});
+      change(who, (l) => l.map((x) => (x.id === id && x.end?.state === 'address' ? { ...x, end: undefined, stage: x.into ? ('landed' as const) : ('returning' as const), since: Date.now() } : x))).catch(() => {});
     },
     [change],
   );
@@ -221,7 +232,8 @@ export function FarBuyProvider({ children }: { children: ReactNode }) {
       const ids = new Set(listRef.current.filter((x) => backByHand(x, account, asset, amount)).map((x) => x.id));
       if (!ids.size) return;
       setEnded((m) => Object.fromEntries(Object.entries(m).filter(([id]) => !ids.has(id))));
-      change(who, (l) => l.map((x) => (ids.has(x.id) ? { ...x, back: true, end: { state: 'home' as const, why: `Your ${x.from.symbol} is in your private balance on ${x.from.network} again.` } } : x))).catch(() => {});
+      // One bought into the account is over now: it has what it was for.
+      change(who, (l) => l.filter((x) => !(ids.has(x.id) && x.into)).map((x) => (ids.has(x.id) ? { ...x, back: true, end: { state: 'home' as const, why: `Your ${x.from.symbol} is in your private balance on ${x.from.network} again.` } } : x))).catch(() => {});
     },
     [change],
   );

@@ -78,6 +78,7 @@ export function historyMoves(
       ...(usd === null ? { hiddenAmount: true } : {}),
       coin,
       symbol: asset.symbol,
+      ...(asset.stable ? {} : { units: whole }),
       network: CHAIN_NETWORK.solana,
       account: {
         // Being paid costs nothing; what a move cost the sender, the history doesn't say.

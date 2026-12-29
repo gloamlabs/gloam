@@ -34,6 +34,7 @@ const freshCode = () => backupCodeFor(randomBytes(CODE_SECRET_BYTES));
 
 export function OpenChainAccount({
   only,
+  why,
   onOpened,
   onAddPhone,
   onClose,
@@ -41,6 +42,8 @@ export function OpenChainAccount({
 }: {
   /** The one chain to open; left out, the page asks which. */
   only?: ChainKey;
+  /** What it is needed for, when something else led here. */
+  why?: string;
   onOpened: () => void;
   onAddPhone?: () => void;
   onClose: () => void;
@@ -140,7 +143,7 @@ export function OpenChainAccount({
           {'Have you had\none before?'}
         </T>
         <T size={14} tone="soft" style={{ marginTop: 6 }}>
-          {`Gloam keeps a private account of its own on ${only ? name : 'these networks'}.`}
+          {why ?? `Gloam keeps a private account of its own on ${only ? name : 'these networks'}.`}
         </T>
         {which}
         <View style={{ marginTop: 14 }}>

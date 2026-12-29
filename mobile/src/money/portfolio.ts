@@ -11,7 +11,7 @@
  */
 import { formatUnits } from 'viem';
 
-import type { TrackPoint } from '@/data/balanceLine';
+import { change, type TrackPoint } from '@/data/balanceLine';
 import { kindOf } from '@/data/cash';
 import type { Move } from '@/data/mock';
 
@@ -57,12 +57,28 @@ export function tradesOf(notes: readonly (BackupNote & { swapped?: Swapped })[])
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** Coins sold from another network by moving them across, as history has them (./history foldTrips): a trade there, for the dollars that landed here. */
-export const soldAcross = (moves: readonly Move[]): Trade[] => moves.flatMap((m) => (m.across && m.gave?.units && m.gave.network ? [{ at: m.at, symbol: m.gave.symbol, network: m.gave.network, units: -m.gave.units, usd: m.usd }] : []));
+/**
+ * Coins sold from another network, or bought into one, by moving them across, as history has
+ * them (./history foldTrips): a trade there, for the dollars that landed here or left here.
+ */
+export const tradedAcross = (moves: readonly Move[]): Trade[] =>
+  moves.flatMap((m): Trade[] => {
+    if (!m.across || !m.gave?.units || !m.gave.network) return [];
+    if (kindOf(m.gave.symbol) === 'coins') return [{ at: m.at, symbol: m.gave.symbol, network: m.gave.network, units: -m.gave.units, usd: m.usd }];
+    return m.units && m.symbol && m.network ? [{ at: m.at, symbol: m.symbol, network: m.network, units: m.units, usd: m.gave.units }] : [];
+  });
+
+/** The coins in accounts outside the vaults, as the same kind of record: what each payment there brought or took. */
+export const coinTrack = (moves: readonly Move[]): TrackPoint[] =>
+  moves.flatMap((m) => {
+    if (!m.units || !m.symbol || !m.network || kindOf(m.symbol) !== 'coins' || m.state === 'arriving') return [];
+    const way = Math.sign(change({ ...m, usd: 1, hiddenAmount: undefined }) ?? 0);
+    return way ? [{ at: m.at, usd: way * m.usd, network: m.network, symbol: m.symbol, units: way * m.units }] : [];
+  });
 
 export type Held = { symbol: string; usd: number; units: number | null };
 type Price = { at: number; usd: number };
-/** One amount of a coin in (above zero) or out of the vaults. */
+/** One amount of a coin in (above zero) or out of the private balance. */
 type Step = { at: number; units: number };
 
 const HOUR = 3_600_000;

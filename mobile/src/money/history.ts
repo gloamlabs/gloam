@@ -241,7 +241,7 @@ export function sentMoves(
     out.push({
       id: n.id,
       kind: cash ? 'cashout' : 'out',
-      who: cash ? `To ${n.sent.trip ? 'your Gloam wallet' : shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
+      who: cash ? `To ${n.sent.trip ? (n.sent.land === 'Solana' ? 'your account' : 'your Gloam wallet') : shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
       at: n.createdAt,
       usd: value.usd,
       coin: coinFamily(value.symbol) ?? 'USDC',
@@ -263,13 +263,15 @@ export function sentMoves(
  * way keeps the rows of what did happen.
  *
  * A sale from another network has no trade of its own to show: the coin leaving there and the
- * dollars made private here are its two ends, and once both are in they are one row.
+ * dollars made private here are its two ends, and once both are in they are one row. A coin
+ * bought into one is the same the other way round: its add says what it was bought with.
  */
 export function foldTrips(moves: readonly Move[], open: ReadonlySet<string>): Move[] {
-  const bought = new Set(moves.flatMap((m) => (m.trip && m.kind === 'swap' && m.state !== 'arriving' && !m.who.startsWith('Swap refunded') ? [m.trip] : [])));
+  const across = (m: Move) => m.kind === 'add' && m.gave !== undefined && m.state !== 'arriving';
+  const bought = new Set(moves.flatMap((m) => (m.trip && ((m.kind === 'swap' && m.state !== 'arriving' && !m.who.startsWith('Swap refunded')) || across(m)) ? [m.trip] : [])));
   const left = new Map(moves.flatMap((m) => (m.trip && m.kind === 'cashout' && m.gave ? [[m.trip, m.gave] as const] : [])));
   const sold = new Set(moves.flatMap((m) => (m.trip && m.kind === 'add' && m.state !== 'arriving' && left.has(m.trip) ? [m.trip] : [])));
   return moves
-    .filter((m) => !m.trip || (!open.has(m.trip) && (m.kind === 'swap' || !bought.has(m.trip)) && !(m.kind === 'cashout' && sold.has(m.trip))))
-    .map((m) => (m.trip && m.kind === 'add' && sold.has(m.trip) ? { ...m, kind: 'swap' as const, who: `Sold ${left.get(m.trip)!.symbol}`, gave: left.get(m.trip)!, across: true as const } : m));
+    .filter((m) => !m.trip || (!open.has(m.trip) && (m.kind === 'swap' || across(m) || !bought.has(m.trip)) && !(m.kind === 'cashout' && sold.has(m.trip))))
+    .map((m) => (m.trip && across(m) ? { ...m, kind: 'swap' as const, across: true as const } : m.trip && m.kind === 'add' && sold.has(m.trip) ? { ...m, kind: 'swap' as const, who: `Sold ${left.get(m.trip)!.symbol}`, gave: left.get(m.trip)!, across: true as const } : m));
 }

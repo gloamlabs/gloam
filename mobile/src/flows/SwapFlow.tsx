@@ -14,7 +14,7 @@
  * Invest opens it as a trade: cash into one coin, or that coin back into cash. Cash on a
  * network where the coin doesn't trade buys it too: the money makes the trip first, as part
  * of the same buy (money/farBuy), and FarBuyPage follows it. SOL held on Solana is sold by the
- * same trip.
+ * same trip, and bought by it into the person's private account there.
  */
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
@@ -38,12 +38,13 @@ import { typedOf } from '@/components/Keypad';
 import { asCash, exact, ofCoin } from '@/data/amounts';
 import { MONEY_SEND_LIVE } from '@/data/flags';
 import { FarBuyPage } from '@/flows/FarBuyPage';
+import { OpenChainAccount } from '@/flows/OpenChainAccount';
 import type { BridgeLand } from '@/money/bridgeIn';
 import { CHAIN_ASSETS, SOLANA_ID, STARKNET_ID } from '@/money/chains/assets';
 import { useChains, type ChainAccount, type Chains } from '@/money/chains/ChainsProvider';
 import { readStarknetCosts } from '@/money/chains/starknetCosts';
-import { bridgeable, homeFor, PRICE_ROOM_PERCENT, SALE_LANDS, sellsAcross } from '@/money/farBuy';
-import { freshSale, homeOf, stopFor, type FarPlan, type SolanaCash, type StarknetCash } from '@/money/farBuyPlan';
+import { bridgeable, buysAcross, homeFor, PRICE_ROOM_PERCENT, SALE_LANDS, sellsAcross } from '@/money/farBuy';
+import { freshSale, stopFor, type FarPlan, type SolanaCash, type StarknetCash } from '@/money/farBuyPlan';
 import { useFarBuys } from '@/money/FarBuyProvider';
 import { networkNamed } from '@/data/networks';
 import { moneyNetwork, type MoneyToken } from '@/money/config';
@@ -65,10 +66,20 @@ type From = { pot: Spend; to: MoneyToken[]; land?: BridgeLand; solana?: SolanaCa
 /** What it is paid with: a vault's pot, or the same shape for the cash in a private account on Solana or Starknet. */
 type Spend = Pick<Pot, 'stable' | 'totalWei' | 'largestWei'> & { net: Pick<Pot['net'], 'chainId' | 'name' | 'stables'>; token: Pick<MoneyToken, 'symbol' | 'address' | 'decimals'> };
 
+/** The coin as it is where cash crosses to: on a network with a vault, or in a private account on Solana. */
+function coinAt(land: BridgeLand, symbol: string): MoneyToken | null {
+  if (land.chainId !== SOLANA_ID) return moneyNetwork(land.chainId)?.priced.find((t) => t.symbol === symbol) ?? null;
+  const t = CHAIN_ASSETS.solana.find((x) => x.symbol === symbol);
+  return t ? { symbol: t.symbol, address: t.id as MoneyToken['address'], decimals: t.decimals } : null;
+}
+/** Where cash crosses to for a buy: to the coin itself, or to the network it trades on. */
+const buyLand = (trade: Trade | undefined): BridgeLand | null => (trade?.side === 'buy' ? (buysAcross(trade.coin) ?? homeFor(trade.on)) : null);
+
 /** The dollars in private accounts on Solana that can cross to `land` and buy `symbol` there, always in the same order. */
 function onSolana(accounts: readonly ChainAccount[], land: BridgeLand, symbol: string): From[] {
-  const coin = moneyNetwork(land.chainId)?.priced.find((t) => t.symbol === symbol);
-  if (!coin) return [];
+  const coin = coinAt(land, symbol);
+  // The bridge doesn't take cash that is on the coin's own network already.
+  if (!coin || land.chainId === SOLANA_ID) return [];
   return accounts
     .filter((a) => a.chain === 'solana' && a.address)
     .flatMap((a) => CHAIN_ASSETS.solana.map((t) => ({ a, t, units: a.balances[t.id] ?? 0n })))
@@ -99,7 +110,7 @@ function soldFromSolana(accounts: readonly ChainAccount[], symbol: string): From
 
 /** The same for the USDC in private accounts on Starknet, which goes by way of Base. */
 function onStarknet(accounts: readonly ChainAccount[], land: BridgeLand, symbol: string, act: Chains['act']): From[] {
-  const coin = moneyNetwork(land.chainId)?.priced.find((t) => t.symbol === symbol);
+  const coin = coinAt(land, symbol);
   const usdc = CHAIN_ASSETS.starknet[0]!;
   if (!coin) return [];
   return accounts
@@ -177,10 +188,10 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         if (to.length) usable.push({ pot, to });
       }
       // Cash anywhere else buys it as well, when the bridge takes it to where the coin trades.
-      const land = trade?.side === 'buy' ? homeFor(trade.on) : null;
-      if (land) {
-        const home = homeOf(land, trade!.coin);
-        for (const pot of list) if (!usable.some((x) => x.pot === pot) && pot.net.chainId !== land.chainId && bridgeable(pot.net.chainId, pot.token.symbol)) usable.push({ pot, to: [home.coin], land });
+      const land = buyLand(trade);
+      const coin = land && coinAt(land, trade!.coin);
+      if (land && coin) {
+        for (const pot of list) if (!usable.some((x) => x.pot === pot) && pot.net.chainId !== land.chainId && bridgeable(pot.net.chainId, pot.token.symbol)) usable.push({ pot, to: [coin], land });
       }
       const worth = (x: From) => Number(formatUnits(x.pot.largestWei, x.pot.token.decimals));
       const here = (x: From) => !x.land && worth(x) >= ENOUGH_HERE;
@@ -202,7 +213,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const { accounts, known, status, act } = chains;
   const froms = useMemo<From[] | null>(() => {
     if (vaults && trade?.side === 'sell') return [...vaults, ...soldFromSolana(accounts, trade.coin)];
-    const over = trade?.side === 'buy' ? homeFor(trade.on) : null;
+    const over = buyLand(trade);
     if (!vaults || !over) return vaults;
     return [...vaults, ...onSolana(accounts, over, trade!.coin), ...onStarknet(accounts, over, trade!.coin, act)];
   }, [vaults, accounts, trade, act]);
@@ -214,8 +225,12 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   const from = froms?.[at] ?? null;
   const pot = from?.pot ?? null;
   const land = from?.land ?? null;
+  const solAccounts = accounts.filter((a) => a.chain === 'solana' && a.address);
+  /** SOL is bought into a private account on Solana: the one that has some already, else the first. */
+  const intoSolana = buyLand(trade)?.chainId === SOLANA_ID;
+  const holder = intoSolana ? (solAccounts.find((a) => (a.balances.sol ?? 0n) > 0n) ?? solAccounts[0] ?? null) : null;
   /** Everything a trip from another network is asked with. */
-  const trip = () => ({ ...paying, amountWei: amount, land: land!, coin: trade!.coin, name: trade!.name, ...(trade!.side === 'sell' ? { sale: true as const } : {}) });
+  const trip = () => ({ ...paying, amountWei: amount, land: land!, coin: trade!.coin, name: trade!.name, ...(trade!.side === 'sell' ? { sale: true as const } : {}), ...(holder ? { into: { id: holder.id, address: holder.address, had: holder.waiting?.sol ?? 0n } } : {}) });
   const paying = from?.solana ? { solana: from.solana } : from?.starknet ? { starknet: from.starknet } : { chainId: pot?.net.chainId ?? 0, symbol: pot?.token.symbol ?? '' };
   const to = from ? (from.to[toAt % from.to.length] ?? null) : null;
   const amount = (() => {
@@ -341,13 +356,15 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
   if (!froms || !pot || !to) {
     if (froms && !readError && !waiting) {
       const where = trade ? orList(trade.on) : '';
+      const crosses = Boolean(buyLand(trade));
+      const cashThere = intoSolana && solAccounts.some((a) => CHAIN_ASSETS.solana.some((t) => t.stable && (a.balances[t.id] ?? 0n) > 0n));
       return trade?.side === 'sell' ? (
         <FlatPage stepKey="nothing" title={`No ${trade.coin} to sell`} sub="It shows here once some is in your private balance." onClose={onBack ?? onClose} />
       ) : trade ? (
         <FlatPage
           stepKey="nothing"
           title="Add cash first"
-          sub={`${trade.name} is bought with the cash in your private balance${homeFor(trade.on) ? '' : ` on ${where}`}. There is none ${homeFor(trade.on) ? 'yet' : 'there yet'}.`}
+          sub={cashThere ? `Cash on Solana can’t buy ${trade.coin} yet. Add some on another network, like Base, and it buys ${trade.coin} from there.` : `${trade.name} is bought with the cash in your private balance${crosses ? '' : ` on ${where}`}. There is none ${crosses ? 'yet' : 'there yet'}.`}
           onClose={onBack ?? onClose}
           footer={onAdd ? <View style={{ gap: 10 }}><Button label="Add money" large onPress={onAdd} /><Button label="Not now" kind="quiet" large onPress={onBack ?? onClose} /></View> : undefined}
         />
@@ -360,6 +377,22 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
         {readError ? (
           <T size={14} tone="danger" announce style={{ marginTop: 26 }}>
             {"Couldn't read your balance. Check your connection and try again."}
+          </T>
+        ) : (
+          <AmountSkeleton />
+        )}
+      </Tray>
+    );
+  }
+
+  if (intoSolana && !holder) {
+    const failed = chains.failed.some((f) => f.chain === 'solana');
+    if (!failed && chains.settled && status !== 'reading') return <OpenChainAccount only="solana" why={`${trade!.coin} is kept in a private account of its own on Solana. Open it once, then buy.`} onClose={onClose} onBack={onBack} onOpened={() => {}} />;
+    return (
+      <Tray page title={page} stepKey="loading" onClose={onClose} onBack={onBack} footer={failed ? <Button label="Try again" large onPress={chains.refresh} /> : undefined}>
+        {failed ? (
+          <T size={14} tone="danger" announce style={{ marginTop: 26 }}>
+            {`Solana didn’t answer. Your account there is safe. ${trade!.coin} can be bought once it can be read.`}
           </T>
         ) : (
           <AmountSkeleton />
@@ -488,7 +521,11 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
       ? Number(formatUnits(made.starknet.costs.gloam, pot.token.decimals)) + (Number(formatUnits(made.fee.receives, pot.token.decimals)) * made.fee.bps + Number(formatUnits(made.lands, made.home.cash.decimals)) * made.quote.feeBps) / 10_000
       : null;
     const selling = trade.side === 'sell';
-    const seen = selling
+    const seen = holder
+      ? from?.starknet
+        ? `They see this much reach your Gloam wallet on ${stop?.net.name ?? land.name}, and your Solana account get ${to.symbol}. Not which Starknet account it left.`
+        : `They see a vault on ${pot.net.name} pay and your Solana account get ${to.symbol}. Not which private balance paid.`
+      : selling
       ? `They see your Solana account send it and about this much ${to.symbol} reach your Gloam wallet on ${land.name}, so the two can be linked.`
       : from?.solana
       ? `They see your Solana account send it and your Gloam wallet add it on ${land.name}, so the two can be linked.`
@@ -533,7 +570,7 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
             <Button label="Back" kind="secondary" large onPress={() => setStep('amount')} />
           )
         }>
-        <OthersSee front={`${gives} moves to ${land.name}`} says={selling ? seen : `${seen} The buy has no name on it, but its size and time could hint at you.`} />
+        <OthersSee front={`${gives} moves to ${land.name}`} says={selling || holder ? seen : `${seen} The buy has no name on it, but its size and time could hint at you.`} />
         <View>
           <Fact first label={selling ? 'You sell' : 'You pay'} value={gives} />
           <Fact label="Gloam's fees" value={!made ? 'Working it out' : kept === null ? `${feePercent(made.fee.bps + made.cut.bps + made.quote.feeBps)} in all` : `About $${(kept + made.cut.usd).toFixed(2)}`} />
@@ -542,6 +579,10 @@ export function SwapFlow({ onClose, onBack, onAdd, trade }: { onClose: () => voi
           <T size={13} tone="soft" style={{ marginTop: 6 }}>
             {selling
               ? 'The price can move a little until it gets there, usually within a minute.'
+              : holder && !stop
+              ? 'The price can move a little on the way. The bridge has your Gloam wallet, in case it must give the money back.'
+              : holder
+              ? `Your money goes through ${stop!.net.name}. If the price goes up more than ${PRICE_ROOM_PERCENT}% on the way, it isn’t bought, and the money stays private in your balance there.`
               : `Your money goes ${stop ? `through ${stop.net.name} to ${land.name}` : `to ${land.name} first`}, where ${trade.name} trades. If the price goes up more than ${PRICE_ROOM_PERCENT}% on the way, it isn't bought, and the money stays private in your balance there.`}
           </T>
         </View>

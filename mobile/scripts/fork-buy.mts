@@ -5,7 +5,7 @@
  * copy answers every read and takes every transaction, the relay is stood in for,
  * and gloam.trade is only read (its public list of the vault's notes).
  *
- *   npx tsx scripts/fork-buy.mts <buy|sell|part|back|exit|far|stark> [port]
+ *   npx tsx scripts/fork-buy.mts <buy|sell|part|back|exit|far|stark|sol> [port]
  *
  *   buy   a whole note of USDC becomes ETH
  *   part  part of a note: set aside first, then bought, the change kept
@@ -15,6 +15,8 @@
  *         back in as the wallet's own deposit, and bought, with the app closed on the way
  *   stark the same from Starknet, by way of Base: a delivery lands in the wallet, is made
  *         private, goes on over the bridge with a proof of its own, lands again and buys
+ *   sol   SOL: out of the vault, over the stand-in bridge, into a private account on Solana
+ *         (stood in for too), and then the same for cash that stopped on Base on its way
  */
 import './stub-images.mts';
 import assert from 'node:assert/strict';
@@ -91,6 +93,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (said) return new Response(JSON.stringify(said), { headers: { 'content-type': 'application/json' } });
   }
   if (u.origin === 'https://www.gloam.trade' && (init?.method ?? 'GET') === 'GET') return KEPT ? realFetch(`${KEPT}/g?u=${encodeURIComponent(u.href)}`) : realFetch(input, init);
+  // The going price of SOL, made up: only the sums done with it are looked at.
+  if (what === 'sol' && u.hostname === 'api.coingecko.com') return new Response(JSON.stringify({ solana: { usd: 60 } }), { headers: { 'content-type': 'application/json' } });
   throw new Error(`Not allowed here: ${init?.method ?? 'GET'} ${u.origin}${u.pathname}`);
 }) as typeof fetch;
 
@@ -531,6 +535,87 @@ if (what === 'far' || what === 'stark') {
     const rows = foldTrips([...sentMoves(store.kept as never, prices), ...moneyInMoves(store.kept as never, prices), ...swapMoves(store.kept as never, prices)], new Set()).filter((m) => m.id !== '1700000000001-0xa1');
     ok(rows.length === 1 && rows[0]!.who === 'Bought ETH' && rows[0]!.gave?.amount === '50', 'one row in Activity: Bought ETH, for 50 USDC');
   }
+}
+
+if (what === 'sol') {
+  const { SOL_LANDS } = await import('../src/money/bridgeIn');
+  const { followFar, parseFarBuys } = await import('../src/money/farBuy');
+  const { farBuyOf, farDeps, planFar, quoteFar } = await import('../src/money/farBuyPlan');
+  const { executeCashOut } = await import('../src/money/spend');
+  const { sentMoves, foldTrips } = await import('../src/money/history');
+  const { recordMove } = await import('../src/money/chains/moves');
+  type FarBuy = import('../src/money/farBuy').FarBuy;
+  const HOME = '4Nd1mYqLh6Zr8Q6rXbN1m2C3v4B5n6M7k8J9h1G2f3Dx';
+  const { usdPrices } = await import('../src/money/prices');
+  const going = (await usdPrices(['solana'])).solana!;
+  ok(going > 0, `SOL is going for $${going}`);
+
+  // The bridge: an address for each order, and SOL for 0.4% less than the going price once it holds the money.
+  const orders: { id: string; drop: Address; pays: bigint; sol: bigint; landed: boolean }[] = [];
+  let atHome = 0n;
+  bridge = async (u, init) => {
+    if (u.pathname === '/api/screen') return { allowed: true };
+    if (u.pathname === '/api/bridge/solana') {
+      const b = JSON.parse(String(init!.body)) as { chainId: number; amount: string; recipient: string; refundTo: string; symbol: string; asset: string };
+      assert.deepEqual([b.chainId, b.symbol, b.asset, b.recipient, b.refundTo.toLowerCase()], [8453, 'USDC', 'sol', HOME, OWNER.toLowerCase()]);
+      const n = orders.length + 1;
+      const o = { id: `0x${`a${n}`.repeat(32)}`, drop: `0x00000000000000000000000000000000d209ad${n}0` as Address, pays: parseUnits(b.amount, 6), sol: parseUnits(((Number(b.amount) * 0.996) / going).toFixed(9), 9), landed: false };
+      orders.push(o);
+      return { ok: true, data: { requestId: o.id, depositAddress: o.drop, evmTxs: null, refundTo: b.refundTo, send: { amount: b.amount, symbol: 'USDC', chainId: 8453, usd: Number(b.amount) }, receive: { amount: formatUnits(o.sol, 9), minimum: formatUnits(o.sol, 9), symbol: 'SOL', assetId: 'sol', decimals: 9, usd: Number(b.amount) * 0.996 }, feeUsd: 0.1, appFee: null, timeSec: 5, bitcoin: false } };
+    }
+    if (u.pathname !== '/api/bridge/status') return null;
+    const o = orders.find((x) => x.id === u.searchParams.get('requestId'))!;
+    if (!o.landed && (await usdcOf(o.drop)) >= o.pays) {
+      o.landed = true;
+      atHome += o.sol;
+    }
+    return { ok: true, data: { stage: o.landed ? 'done' : 'waiting', outTx: o.landed ? '5'.repeat(88) : null } };
+  };
+  const amount = parseUnits('50', 6);
+  store.kept.push(await realNote(amount, '1700000000001-0xa1'));
+  const had = await usdcOf(OWNER);
+  const never = async () => assert.fail('a step a buy of SOL has no use for');
+  const port = { account: OWNER, engine, notes: async () => store.kept, store: () => store, leave: (c: Parameters<typeof executeCashOut>[0]) => executeCashOut(c, OWNER, deps), add: never, swap: never };
+  let written = '[]';
+  const privately: bigint[] = [];
+  const d = farDeps(() => port as never, async (r) => void (written = JSON.stringify([r])), () => ({ at: async (a, asset) => (assert.deepEqual([a, asset], [HOME, 'sol']), atHome), putBack: async () => void (privately.push(atHome), (atHome = 0n)) }), () => ({ delivery: async () => assert.fail('Circle was asked') }));
+  const go = (r: FarBuy) => followFar(r, d, { live: () => true, changed: () => {}, sleep: () => new Promise((n) => setTimeout(n, 200)) });
+
+  const into = { id: 'solana:aa', address: HOME, had: 0n };
+  const ask = { net, token: usdc, amountWei: amount, land: SOL_LANDS, coin: 'SOL', name: 'Solana', into };
+  const told = await quoteFar(ask, engine);
+  ok(told.quote && !orders.length, `50 USDC buys about ${told.quote ? formatUnits(told.quote.amountOut, 9) : '?'} SOL, as told while typing, and no address was opened for it`);
+  const p = await planFar(ask, { notes: store.kept, owner: OWNER, engine });
+  ok(p.dryRun.ok && p.cash!.fee.receives === orders[0]!.pays && p.cash!.to.toLowerCase() === orders[0]!.drop.toLowerCase(), 'the proof pays the bridge’s address exactly what its order asks, and Base says it would go through');
+  ok(p.lands >= told.quote!.amountOut, 'and the real price is no worse than what was told');
+  const r = farBuyOf(p, OWNER);
+  await d.keep(r);
+  await port.leave(p.cash!);
+  ok((await usdcOf(orders[0]!.drop)) === orders[0]!.pays, `${fmt(orders[0]!.pays, 6)} USDC left the vault for the bridge`);
+  const out = await go(parseFarBuys(written, OWNER)[0]!);
+  ok(out?.end.state === 'bought' && out.end.got === p.lands && privately.join() === p.lands.toString(), `it lands and is made private once: ${out?.end.state === 'bought' ? formatUnits(out.end.got, 9) : JSON.stringify(out?.end)} SOL`);
+  const add = recordMove({ v: 1, chain: 'solana', kind: 'add', tx: '6'.repeat(88), asset: 'sol', amount: p.lands.toString(), got: p.lands.toString(), fee: '0', to: HOME, at: Date.now(), explorer: null, usd: 50, trip: { id: r.id, land: 'Solana' }, paid: { symbol: 'USDC', network: 'Base', amount: amount.toString(), decimals: 6 } });
+  const rows = foldTrips([...sentMoves(store.kept as never, {}), add], new Set());
+  ok(rows.length === 1 && rows[0]!.who === 'Bought SOL' && rows[0]!.gave?.amount === '50', 'one row in Activity: Bought SOL, for 50 USDC');
+
+  // Cash from Starknet, private on Base by now: it goes on with an order and a proof of its own.
+  const id = '1700000000002-0xa2';
+  const trip = `0x${'5a'.repeat(32)}`;
+  const note = await realNote(parseUnits('30', 6), id);
+  store.kept.push({ ...note, trip });
+  const stopped = (outSol: bigint): FarBuy => ({
+    ...farBuyOf({ ...p, order: { requestId: trip, depositAddress: OWNER }, from: { chainId: -25, network: 'Starknet', symbol: 'USDC', asset: 'usdc', decimals: 6, amount: '31000000', starknet: { id: 's', address: '0x5', burn: '30200000', arrives: '30000000', block: '1' } }, stop: { chainId: 8453, network: 'Base', symbol: 'USDC', asset: usdc.address, decimals: 6 }, lands: outSol, quote: { amountOut: outSol } } as never, OWNER),
+    stage: 'added',
+    landed: '30000000',
+    note: { id, commitment: note.commitment },
+  });
+  const fair = parseUnits(((29.85 * 0.996) / going).toFixed(9), 9);
+  const dear = await go(stopped((fair * 104n) / 100n));
+  ok(dear?.end.state === 'cash' && /went up more than 3%/.test(dear.end.why) && (await usdcOf(orders.at(-1)!.drop)) === 0n, 'with SOL more than 3% dearer by then, nothing goes on and it stays private on Base');
+  const on = await go(stopped((fair * 102n) / 100n));
+  const last = orders.at(-1)!;
+  ok(on?.end.state === 'bought' && on.end.got === last.sol && (await usdcOf(last.drop)) === last.pays && last.pays === 29_850_000n, `else ${fmt(last.pays, 6)} USDC goes on, and is ${formatUnits(last.sol, 9)} SOL, private`);
+  ok(sent.map((s) => s.action).join() === 'unshield,unshield' && privately.length === 2 && (await usdcOf(OWNER)) === had, 'two sends in all, nothing twice, and the wallet was never touched');
 }
 
 console.log(`fork-buy ${what}: ${passed} passed in ${((Date.now() - t0) / 1000).toFixed(0)}s. Gas: ${sent.map((s) => `${s.action} ${(Number(s.gas) / 1e6).toFixed(2)}M`).join(', ')}`);
