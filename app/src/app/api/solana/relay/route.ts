@@ -3,7 +3,7 @@ import { getBase64Decoder, getBase64Encoder, getTransactionDecoder, getTransacti
 import { RINGS_RELAY_LOW_LAMPORTS, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/config";
 import { RELAY_CALL_TIMEOUT_MS, RINGS_TREE, relayBroadcast, signatureOfWire, sigStatusFrom } from "@/lib/solanaRings/landing";
 import { SHIELDED_POOL_PROGRAM, USER_REGISTRY_PROGRAM, checkSponsoredTransaction } from "@/lib/solanaRings/relayPolicy";
-import { heliusRpcUrl, rebroadcastRpcUrl, relayerSigner, ringsDepositorRate, ringsRelayAttempt, ringsRelayRate } from "@/lib/solanaRings/server";
+import { heliusRpcUrl, rebroadcastRpcUrl, relayerSigner, ringsDepositorRate, ringsRelayAttempt, ringsRelayRate, ringsTokenAccountRate } from "@/lib/solanaRings/server";
 import { screenOtherChainAddresses } from "@/lib/screeningServer";
 import { SOLANA_WALLET_CHECK_MESSAGE, solanaNotAWallet, type SolanaAccountSeen } from "@/lib/solanaRecipient";
 import { ApiError, authApiKey, requireKeyEnv } from "@/lib/partnersApi";
@@ -165,8 +165,8 @@ export async function POST(req: Request) {
   if (attempt === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
 
   // A cash out that creates the recipient's token account costs the relay rent,
-  // like a registration does: count it with them. Anything at that address but a
-  // token account already set up counts as rent too: lamports sent there first make
+  // which that account's owner can close it and keep: counted on its own, below.
+  // Anything at that address but a token account already set up counts so too: lamports sent there first make
   // a bare account, and the token program still takes the rest of the rent from the
   // relay to set it up (30 November sweep).
   //
@@ -175,7 +175,7 @@ export async function POST(req: Request) {
   // (lib/solanaRecipient). The money would land in a token account no one can sign for. A SOL cash
   // out opens no token account, so the account it pays is read the same way (17 December sweep).
   // Solana not answering refuses too (fail closed).
-  let paysRent = verdict.kind === "register";
+  let opensTokenAccount = false;
   if (verdict.ataAccounts.length || verdict.solRecipients.length) {
     const n = verdict.ataAccounts.length;
     const keys = [...verdict.ataAccounts, ...verdict.ataHolders, ...verdict.solRecipients];
@@ -184,7 +184,7 @@ export async function POST(req: Request) {
       const value = found.result?.value;
       if (!Array.isArray(value) || value.length !== keys.length) return refuse(502, "upstream_unavailable", "Solana is slow to answer. Try again.");
       if (value.slice(n).some((a) => solanaNotAWallet(a as SolanaAccountSeen))) return refuse(422, "not_a_wallet", SOLANA_WALLET_CHECK_MESSAGE.not_a_wallet);
-      paysRent = paysRent || value.slice(0, n).some((a) => !isTokenAccount(a));
+      opensTokenAccount = value.slice(0, n).some((a) => !isTokenAccount(a));
     } catch {
       return refuse(502, "upstream_unavailable", "Solana is slow to answer. Try again.");
     }
@@ -222,7 +222,14 @@ export async function POST(req: Request) {
 
   // Only a transaction that simulated (signatures and proof good) counts against the
   // daily buckets, so ones that could never land can't use up the day for everyone.
-  const rate = await ringsRelayRate(req, paysRent ? "rent" : "transact");
+  if (opensTokenAccount) {
+    // By the private account first, so one past its own share never uses up everyone's.
+    const mine = await ringsTokenAccountRate(verdict.signer);
+    const open = mine === "ok" ? await ringsRelayRate(req, "tokenAccount") : mine;
+    if (open === "unavailable") return refuse(503, "relay_unavailable", "Gloam's Solana relay is paused for a moment. Try again shortly.");
+    if (open === "limited") return refuse(429, "rate_limited", "Gloam opens only a few new token accounts a day. Cash out to a wallet that has held this coin before, or try again tomorrow.");
+  }
+  const rate = await ringsRelayRate(req, verdict.kind === "register" ? "rent" : "transact");
   if (rate === "unavailable") return refuse(503, "relay_unavailable", "Gloam's Solana relay is paused for a moment. Try again shortly.");
   if (rate === "limited") return refuse(429, "rate_limited", "Too many requests. Try again in a little while.");
   if (verdict.kind === "deposit") {
