@@ -439,6 +439,8 @@ export function bridgeFormReason(f: {
   short: BridgeShort | null;
   /** The refund address a deposit address needs is missing or too short: that chain's name, and whether anything is typed. */
   refund: { name: string; typed: boolean } | null;
+  /** A Gloam wallet with none of the paying chain's coin can't pay that chain's fee. */
+  noFeeCoin?: { chain: string; coin: string } | null;
 }): string | null {
   const text = f.amount.trim();
   if (text === "" || text === ".") return null;
@@ -462,6 +464,9 @@ export function bridgeFormReason(f: {
     return s.buys
       ? `${s.wallet} holds about ${s.holds} ${s.paySymbol}, enough for about ${s.buys} ${f.symbol}.`
       : `${s.wallet} holds ${s.holds} ${s.paySymbol}.`;
+  }
+  if (f.noFeeCoin) {
+    return `Your wallet has no ${f.noFeeCoin.coin} on ${f.noFeeCoin.chain} for the network fee. Send it a little ${f.noFeeCoin.coin} first.`;
   }
   if (f.refund) {
     return f.refund.typed

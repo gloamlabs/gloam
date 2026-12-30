@@ -836,6 +836,38 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     await pay.payRelayTxs(txs, send, wallet(f), () => {}, (id) => switched.push(id));
     ok(switched.join() === "4663", "the caller hears where the wallet moved (BridgeIn moves it back after)");
   }
+  {
+    // A Gloam wallet signs by itself: nothing tells the person to look in a wallet.
+    const f: Fake = { chain: 1, log: [] };
+    const lines: (string | null)[] = [];
+    const r = await pay.payRelayTxs(txs, send, wallet(f), (t) => lines.push(t), undefined, true);
+    ok(r.sent && lines.join("|") === "Approving USDG (1 of 2)…|Approval done. Getting the bridge ready…|Sending it (2 of 2)…", "a Gloam wallet's lines say what it is doing, never to confirm in a wallet");
+  }
+  {
+    // USDT on Ethereum refuses to change one non-zero allowance into another, and a rounded-up approve leaves some behind.
+    const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+    const usdt = (amount: bigint, chainId = 1) => [
+      { to: USDT, data: approveData(amount), value: "0", chainId },
+      { to: `0x${SPENDER}`, data: "0xe8017952", value: "0", chainId },
+    ];
+    const say = { amount: "75.03013", symbol: "USDT", chain: "Ethereum", decimals: 6 };
+    const f: Fake = { chain: 1, log: [], before: 969_870n };
+    const r = await pay.payRelayTxs(usdt(75_030_130n), say, wallet(f), () => {});
+    ok(r.sent && f.sent?.[0] === approveData(0n) && f.sent?.[1] === approveData(76_000_000n) && f.sent?.length === 3, "USDT on Ethereum with a leftover approval: set to 0, approved again, then paid");
+    const fresh: Fake = { chain: 1, log: [] };
+    await pay.payRelayTxs(usdt(75_030_130n), say, wallet(fresh), () => {});
+    ok(fresh.sent?.length === 2 && fresh.sent[0] === approveData(76_000_000n), "nothing approved before: one approve, no reset");
+    const covered: Fake = { chain: 1, log: [], before: 80_000_000n };
+    await pay.payRelayTxs(usdt(75_030_130n), say, wallet(covered), () => {});
+    ok(covered.sent?.length === 1, "already approved enough: straight to the payment");
+    const other: Fake = { chain: 8453, log: [], before: 969_870n };
+    await pay.payRelayTxs(usdt(75_030_130n, 8453), say, wallet(other), () => {});
+    ok(other.sent?.length === 2, "any other network or token: never a reset");
+    const no: Fake = { chain: 1, log: [], before: 969_870n, reverted: true };
+    const r2 = await pay.payRelayTxs(usdt(75_030_130n), say, wallet(no), () => {});
+    ok(!r2.sent && r2.error === "Clearing the old approval didn't go through." && no.sent?.length === 1, "a reset that failed: stopped there, said so");
+    ok(!pay.needsApprovalReset(1, USDT, null, 1n), "an allowance that wasn't read never asks for a reset");
+  }
 
   // Both bridges in pay through it, and the Solana sheet offers the wallet first.
   const { readFileSync } = await import("node:fs");

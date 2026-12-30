@@ -128,4 +128,15 @@ test("the panel: wallet first, a deposit address for an exchange, the order foll
   assert.doesNotMatch(panel, /—/);
 });
 
+test("a Gloam wallet pays from its own balance like any other wallet, and is never told to confirm elsewhere", () => {
+  const panel = readFileSync(new URL("../src/components/app/BridgeIn.tsx", import.meta.url), "utf8");
+  assert.match(panel, /const switchable = walletPaysAcrossChains\(connector\?\.type\);/);
+  assert.match(panel, /const ownWallet = connector\?\.id === EMBEDDED_CONNECTOR_ID;/);
+  assert.match(panel, /own=\{ownWallet\}[\s\S]*own=\{ownWallet\}/);
+  assert.match(panel, /walletPays && overSource\) && !noFeeCoin;/);
+  assert.match(panel, /amountOk && refundOk && !noFeeCoin\)/);
+  // the private landing pays through its own loop: the same USDT reset there
+  assert.match(panel, /needsApprovalReset\(tx\.chainId, tx\.to, before, approval\.amount\)/);
+});
+
 console.log(`\n${passed} passed`);
