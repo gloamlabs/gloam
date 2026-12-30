@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **x402 payments are bound to the resource and the price (security).** `payX402` makes the v2 binding of `@gloamtrade/sdk`, over the resource, the asset, the price and the time it is presented, so a seller can refuse a payment made for another of its resources or presented late. The header it hands back after the send, and again for a repeat, is stamped then. `freshX402Header(header)` stamps a kept header again to present it later. Reported by GodwinXbt.
+- A claim link or an incoming payment counts as already secured only by a sweep on its own network and vault.
 
 ## 0.5.0 (3 December 2026)
 

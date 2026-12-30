@@ -136,11 +136,14 @@ import {
   deadCheckDue,
   heldMessage,
   isHeld,
+  isSweepOf,
   noteView,
   openNoteStore,
+  paymentKey,
   servedPayment,
   type NoteStore,
   type PaymentClaim,
+  type PaymentRef,
   type PaymentSendState,
   type StoredNote,
 } from "./noteStore.js";
@@ -2411,7 +2414,16 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
 
   type Reject = (message: string, extra?: Record<string, unknown>) => ReturnType<typeof text>;
 
-  /** Payments this server is settling right now, by note store and payment nullifier. */
+  /** The payment a received note makes on `net`: its nullifier there, in that vault. */
+  const paymentOn = (net: McpNetwork, nullifier: Hex): PaymentRef => ({ chainId: net.chainId, pool: net.pool, nullifier });
+
+  /** This server's sweeps of one received payment: from the same note, on the same network and vault, for the same asset and amount. */
+  const sweepsOf = (notes: NoteStore, payment: PaymentRef, note: Pick<NoteExport, "asset" | "amountWei">): StoredNote[] =>
+    notes
+      .list()
+      .filter((n) => isSweepOf(n, payment) && n.asset.toLowerCase() === note.asset.toLowerCase() && BigInt(n.amountWei) === BigInt(note.amountWei));
+
+  /** Payments this server is settling right now, by note store and payment (network, vault, nullifier). */
   const settling = new Set<string>();
   /** Who this server is in the note store's settle claims: a claim it left behind is its own to take back. */
   const settlerId = `${process.pid}:${randomBytes(6).toString("hex")}`;
@@ -2422,7 +2434,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
    * unconfirmed at once, so a payment presented many times sends one sweep, not one per verify.
    */
   async function settleReceived(args: Parameters<typeof settlePayment>[0]) {
-    const key = `${args.notes.path}\n${args.paymentNullifier.toLowerCase()}`;
+    const payment = paymentOn(args.net, args.paymentNullifier);
+    const key = `${args.notes.path}\n${paymentKey(payment)}`;
     const busy = () =>
       text({
         status: "unconfirmed",
@@ -2435,7 +2448,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     try {
       let claimed: boolean;
       try {
-        claimed = args.notes.claimSettle(args.paymentNullifier, STUCK_MS, settlerId);
+        claimed = args.notes.claimSettle(payment, STUCK_MS, settlerId);
       } catch (e) {
         return text({ status: "error", grantAccess: false, final: false, error: `Could not take this payment for settling (${errMsg(e)}). Nothing was sent; verify again.` });
       }
@@ -2443,7 +2456,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       try {
         return await settlePayment(args);
       } finally {
-        tryStore(() => args.notes.releaseSettle(args.paymentNullifier));
+        tryStore(() => args.notes.releaseSettle(payment));
       }
     } finally {
       settling.delete(key);
@@ -2470,6 +2483,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     mpp?: { challengeId: string; externalId?: string };
   }) {
     const { net, notes, note, paymentNullifier, sealed, verifyView } = args;
+    const payment = paymentOn(net, paymentNullifier);
     // Only canonical fields count: the hash reads them mod p, so amount + p opens the same note.
     const notCanonical = noteFieldProblem(note);
     if (notCanonical || BigInt(note.amountWei) <= 0n) {
@@ -2540,13 +2554,13 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
         });
       }
       if (!claim.claimed) return alreadySettled(claim.servedBy);
-      if (args.mpp) tryStore(() => notes.dropPull(paymentNullifier));
+      if (args.mpp) tryStore(() => notes.dropPull(payment, args.mpp!.challengeId));
       return settled(noteView(claim.note), claim.note.createdTx, extra);
     };
 
     // An earlier sweep of this same payment. Access is granted once: when a sweep confirms, or,
     // when it confirmed later than the verify that sent it, on the next verify.
-    const earlier = notes.list().filter((n) => n.sweptFrom?.toLowerCase() === paymentNullifier.toLowerCase());
+    const earlier = sweepsOf(notes, payment, note);
     /** One of the earlier sweeps is on chain now: serve it, once. */
     const serveEarlier = async (): Promise<ReturnType<typeof text> | null> => {
       const chain = sweepChain(client, net);
@@ -2638,7 +2652,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // Recorded before it goes out: if it lands while every read lags, a later verify (even past the
       // challenge's expiry) still finds this payment and serves it, once.
       try {
-        if (args.mpp) notes.markPull(paymentNullifier, args.mpp.challengeId);
+        if (args.mpp) notes.markPull(payment, args.mpp.challengeId);
       } catch (e) {
         return text({ status: "error", grantAccess: false, final: false, error: `Could not record the payer's transfer before sending it (${errMsg(e)}). Nothing was sent; verify again.` });
       }
@@ -2857,8 +2871,8 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
     }
     const client = deps.signer(net)?.publicClient ?? deps.publicClient(net);
     const pulls = notes.pulls();
-    const recorded = early ? notes.list().filter((n) => n.sweptFrom?.toLowerCase() === early!.nullifier.toLowerCase()) : [];
-    const pulledFor = early ? pulls[early.nullifier.toLowerCase()]?.challenge : undefined;
+    const recorded = early ? sweepsOf(notes, paymentOn(net, early.nullifier), early.note) : [];
+    const pulledFor = early ? notes.pulledFor(paymentOn(net, early.nullifier)) : undefined;
     if (early && (recorded.length || pulledFor)) {
       // A payment this server took for this challenge (swept, or its pull transfer submitted): settled from its
       // record whatever the challenge's age, so a transfer or sweep that confirms late, or a sweep sent again
@@ -2999,7 +3013,7 @@ export function createGloamServer(overrides: Partial<ServerDeps> = {}): McpServe
       // GLOAM_X402_ALLOW_V1_BINDING=1 takes the older binding (no resource, price or time) from payers before it;
       // GLOAM_X402_ALLOW_UNBOUND=1 also takes payments with no binding at all (and copies with them).
       const paymentNullifier = fieldToHex(await noteNullifierPoseidon(hexToField(note.secret), hexToField(note.commitment)));
-      const sweptBefore = notes.list().some((n) => n.sweptFrom?.toLowerCase() === paymentNullifier.toLowerCase());
+      const sweptBefore = sweepsOf(notes, paymentOn(net, paymentNullifier), note).length > 0;
       const unbound = await checkGloamPaymentBinding({
         requirements: req,
         payload: pay,

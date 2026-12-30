@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
-import { BASE_SEPOLIA_USDC, encodeNotePackage, generateReceiveKey, makeBoundNotePoseidon } from "@gloamtrade/sdk";
+import { BASE_SEPOLIA_USDC, decodeNotePackage, encodeNotePackage, generateReceiveKey, makeBoundNotePoseidon, notePackageToExport } from "@gloamtrade/sdk";
 import { encodeAbiParameters, encodeEventTopics, parseAbi, type Address, type Hex, type Log, type PublicClient } from "viem";
 import { feeKept } from "../src/agent.ts";
 import GloamPlugin, { GloamAgent, claimLinkFor, redact, registerSecret, registerUrlSecret, shutdownProver, walletCallSender, type CallSender } from "../src/index.ts";
@@ -233,6 +233,32 @@ test("the sweep reader names its chain, so a claim through an RPC on another cha
   assert.equal(out.status, "error");
   assert.match(String(out.message), /chain 4663/);
   assert.equal(sent.length, 0);
+});
+
+test("a claim is already secured only by a sweep on its own network and vault", { timeout: 60_000 }, async () => {
+  const note = await makeBoundNotePoseidon(1_000_000n, BASE_SEPOLIA_USDC);
+  const code = encodeNotePackage({ pool: POOL, chainId: 84532, asset: BASE_SEPOLIA_USDC, amountWei: "1000000", secret: note.secret, commitment: note.commitment });
+  const { nullifier } = await notePackageToExport(decodeNotePackage(code));
+  const claimWith = async (at: { network: string; chainId: number; pool: Address }) => {
+    const chain = fakeChain();
+    chain.seen.add(note.commitment.toLowerCase());
+    chain.spent.add(nullifier.toLowerCase()); // here the note went elsewhere
+    const agent = agentOn(chain.client);
+    agent.store.add({
+      ...at, asset: BASE_SEPOLIA_USDC as Address, symbol: "USDC", decimals: 6, amountWei: "1000000",
+      secret: hashOf(11), commitment: hashOf(12), nullifier: hashOf(13), status: "unspent", origin: "received", createdTx: null, sweptFrom: nullifier,
+    });
+    return agent.claim(claimLinkFor(code, "base"));
+  };
+  const own = await claimWith({ network: "base", chainId: 84532, pool: POOL.toUpperCase().replace("0X", "0x") as Address });
+  assert.deepEqual([own.status, own.result], ["done", "already_secured"]);
+  for (const at of [
+    { network: "robinhood", chainId: 46630, pool: POOL },
+    { network: "base", chainId: 84532, pool: "0x000000000000000000000000000000000000000c" as Address },
+  ]) {
+    const out = await claimWith(at);
+    assert.deepEqual([out.status, out.result], ["error", "already_spent"], JSON.stringify(out));
+  }
 });
 
 test("a cash out to an address that cannot pay it on is refused before anything is split or sent", { timeout: 120_000 }, async () => {
