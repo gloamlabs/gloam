@@ -67,9 +67,10 @@ const relayedSend = {
  * The SDK's own steps of a Starknet cash out (its relay check, notes, proof and
  * wait), exported for the page. The SDK sends a proven cash out to the plain
  * relay; one to another network goes to the relay with the burn that follows it
- * (scripts/chains/cctpOut.ts).
+ * (scripts/chains/cctpOut.ts). A payday is proven, written down on the phone and
+ * only then sent (scripts/chains/starknetTeam.mjs).
  */
-const STARKNET_STEPS = ['wired', 'live', 'checkRelay', 'needOpen', 'needPrivate', 'settleSpend', 'execOpts', 'confirm'];
+const STARKNET_STEPS = ['wired', 'live', 'checkRelay', 'needOpen', 'needPrivate', 'settleSpend', 'execOpts', 'confirm', 'settle', 'spentSince', 'requirement', 'serverActions', 'relayPost'];
 let starknetExported = false;
 const starknetSteps = {
   name: 'sdk-starknet-steps',
@@ -77,7 +78,7 @@ const starknetSteps = {
     b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]starknet\.js$/ }, () => {
       const src = readFileSync(join(root, '../packages/sdk/src/starknet.ts'), 'utf8');
       const gone = STARKNET_STEPS.filter((f) => !new RegExp(`^(async )?function ${f}\\(`, 'm').test(src));
-      if (gone.length) throw new Error(`vendor-chains: @gloamtrade/sdk changed its Starknet steps (${gone.join(', ')}); check the cash out to other networks`);
+      if (gone.length) throw new Error(`vendor-chains: @gloamtrade/sdk changed its Starknet steps (${gone.join(', ')}); check the cash out to other networks and paydays`);
       starknetExported = true;
       return { contents: `${src}\nexport const starknetSteps = { ${STARKNET_STEPS.join(', ')} };\n`, loader: 'ts' };
     });

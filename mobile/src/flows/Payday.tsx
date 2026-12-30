@@ -14,25 +14,43 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { BIO_NAME } from '@/data/platform';
 import { dayLabel } from '@/data/time';
-import { SOLANA_ID } from '@/money/chains/assets';
 import { shortAddress } from '@/money/chains/rules';
 import { useMoney } from '@/money/MoneyProvider';
-import { isSolanaPayee } from '@/money/payroll';
+import { placeAt, placeName, placeOf } from '@/money/payroll';
 import { approverLabel } from '@/money/payrollApproval';
 import { dayWords, likelyFor, paydayState } from '@/money/paydayCalendar';
 import { finished, wentOut, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
 import type { SentLinkState } from '@/money/spend';
 import { BooksPage } from '@/flows/BooksPage';
 import { whenOf } from '@/flows/PayrollApprovers';
-import { payNetwork, usePayroll, type ApprovalState } from '@/payroll';
+import { payNetwork, usePayroll, type ApprovalState, type Checked } from '@/payroll';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 
 export const howMany = (n: number) => (n === 1 ? '1 person' : `${n} people`);
-export const paidTo = (to: string) => (!to.trim() ? 'Paid with a link' : to.startsWith('@') ? to : isSolanaPayee(to) ? 'Solana address' : 'Gloam address');
-/** What everyone else sees of a payday from Solana, which hides less than a vault does. Nothing for the others. */
-export const solanaShows = (chainId: number, at: (x: Payee) => string | undefined) =>
-  chainId === SOLANA_ID ? { who: (x: Payee) => ((a) => (a ? shortAddress(a) : 'A one-time account'))(at(x)), note: 'Your account and theirs. Not the coin, not how much.' } : undefined;
+export function paidTo(to: string): string {
+  const place = placeOf(to);
+  return !to.trim() ? 'Paid with a link' : place ? `${placeName(place)} address` : to.startsWith('@') ? to : 'Gloam address';
+}
+/** What everyone else sees of a payday from Solana or Starknet, which hide less than a vault does. Nothing for the others. `first`: who is paid on Starknet for the first time, once that is known. */
+export function chainShows(chainId: number, at: (x: Payee) => string | undefined, first?: readonly string[]) {
+  const place = placeAt(chainId);
+  if (!place) return undefined;
+  const account = (x: Payee) => ((a) => (a ? shortAddress(a) : 'A one-time account'))(at(x));
+  if (place === 'solana') return { who: account, note: 'Your account and theirs. Not the coin, not how much.' };
+  if (!first) return { who: account, upTo: true, note: 'The account of anyone you pay for the first time. Never yours, never how much.' };
+  const shows = (x: Payee) => !at(x) || first.includes(x.id!);
+  return { who: (x: Payee) => (shows(x) ? account(x) : 'Not shown'), shown: shows, note: 'Accounts you pay for the first time. Never yours, never how much.' };
+}
+/** What a payday shows and costs, before the slide. */
+function about(place: ReturnType<typeof placeAt>, people: number, checked: Checked | null): string {
+  if (place === 'solana') return 'Your Solana account and theirs show on chain. The coin and the amounts do not. Paying is free.';
+  if (!place) return people === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.';
+  if (!checked?.fee) return 'Starknet never shows how much, or who paid.';
+  const n = checked.first?.length ?? 0;
+  const seen = n === 0 ? 'Nothing on chain shows who is paid at an address, or how much.' : `${n === 1 ? 'One of them is' : `${n} of them are`} paid here for the first time, which shows their account on chain, never how much.`;
+  return `${seen} Gloam’s fee is about ${dollars(checked.fee.all)}, on top.`;
+}
 const valueOf = (wei: string, decimals: number) => Number(BigInt(wei)) / 10 ** decimals;
 const onDay = (at: number) => {
   const d = dayLabel(at);
@@ -58,7 +76,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
   const asks = approvers.now.length > 0;
   const them = approvers.now.length === 1 ? approverLabel(approvers.now[0]) : 'an approver';
   const { prefs } = useSession();
-  const [tags, setTags] = useState<Map<string, string> | null>(null);
+  const [checked, setChecked] = useState<Checked | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [denied, setDenied] = useState(0);
   const [working, setWorking] = useState(false);
@@ -69,7 +87,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
     let live = true;
     const q = first.current;
     q.check(q.people, q.from.chainId, q.from.symbol).then(
-      (t) => live && setTags(t),
+      (t) => live && setChecked(t),
       (e: unknown) => live && setProblem(e instanceof Error ? e.message : 'Could not check where they are paid.'),
     );
     return () => {
@@ -91,7 +109,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
   }, []);
   const again = people.filter((x) => recent.has(x.id));
   const pay = async () => {
-    if (!tags || working) return;
+    if (!checked || working) return;
     setProblem(null);
     if (prefs.faceId && !(await confirmWithBiometrics(asks ? `Ask ${them} to approve` : `Pay ${howMany(people.length)}`))) {
       setDenied((d) => d + 1);
@@ -99,7 +117,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
     }
     setWorking(true);
     try {
-      await start(people, tags, from.chainId, from.symbol, day && !extra ? day : undefined);
+      await start(people, checked, from.chainId, from.symbol, day && !extra ? day : undefined);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'This payday could not start.');
       setWorking(false);
@@ -116,7 +134,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
       footer={
         <View style={{ gap: 12 }}>
           <Problem text={problem ?? (denied > 0 ? `Not confirmed with ${BIO_NAME}. Slide again to try.` : null)} />
-          {problem && !tags ? (
+          {problem && !checked ? (
             <Button
               label="Check again"
               large
@@ -126,7 +144,7 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
               }}
             />
           ) : (
-            <SlideToConfirm key={denied} label={asks ? `Slide to ask ${them}` : `Slide to pay ${people.length === 1 ? people[0].name : howMany(people.length)}`} sealing={tags ? false : 'Checking where they are paid'} working={working ? 'Starting' : undefined} onDone={() => void pay()} />
+            <SlideToConfirm key={denied} label={asks ? `Slide to ask ${them}` : `Slide to pay ${people.length === 1 ? people[0].name : howMany(people.length)}`} sealing={checked ? false : 'Checking where they are paid'} working={working ? 'Starting' : undefined} onDone={() => void pay()} />
           )}
         </View>
       }>
@@ -134,8 +152,8 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
         title={`${howMany(people.length)}, from ${from.symbol} on ${from.network}`}
         team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${onDay(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
         sealed={sealed}
-        others={solanaShows(from.chainId, (x) => people.find((o) => o.id === x.id)?.to.trim())}
-        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : from.chainId === SOLANA_ID ? 'Your Solana account and theirs show on chain. The coin and the amounts do not. Paying is free.' : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
+        others={chainShows(from.chainId, (x) => people.find((o) => o.id === x.id)?.to.trim(), checked?.first)}
+        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : about(placeAt(from.chainId), people.length, checked)}
       />
       {day ? (
         <View style={{ marginTop: 10 }}>
@@ -155,7 +173,7 @@ function shares(rows: readonly { pay: number }[]): number[] {
   return Array.from({ length: LINES }, (_, i) => Math.max(0, ends.findIndex((e) => (i + 0.5) / LINES <= e)));
 }
 
-const STAGE = { names: 'Checking their name', proof: 'Making it private', sending: 'Sending', checking: 'Checking it landed' } as const;
+const STAGE = { names: 'Checking their name', link: 'Opening their link', proof: 'Making it private', sending: 'Sending', checking: 'Checking it landed' } as const;
 const LINK: Partial<Record<SentLinkState, string>> = { open: 'Link not opened yet', claimed: 'Claimed', taken: 'You took it back' };
 
 /** A second person's yes: the link to them, their answer back, and only then the slide that pays. */
@@ -390,7 +408,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
         total={over ? valueOf(p.rows.reduce((s, r) => s + wentOut(r), 0n).toString(), p.decimals) : counted.reduce((s, r) => s + valueOf(r.amountWei, p.decimals), 0)}
         team={shown}
         sealed={sealed}
-        others={solanaShows(p.chainId, (x) => rowOf(x).tag || rowOf(x).to || rowOf(x).linkTo)}
+        others={chainShows(p.chainId, (x) => rowOf(x).tag || rowOf(x).to || rowOf(x).linkTo)}
         sub={status}
         right={right}
         under={
@@ -410,6 +428,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       {over ? (
         <View style={{ marginTop: 10 }}>
           <Fact label="From" value={`${p.symbol} on ${payNetwork(p.chainId) ?? 'another network'}`} />
+          {p.fees ? <Fact label="Gloam’s fee" value={dollars(valueOf(p.fees, p.decimals))} /> : null}
           {live && api.calendar ? <Fact label="Next payday" value={dayWords(paydayState(api.calendar, api.today).payday, api.today)} /> : null}
           {p.rows.some((r) => wentOut(r) > 0n) ? <Fact label="For your books" value="Get the file" onPress={() => setBooks(true)} /> : null}
         </View>

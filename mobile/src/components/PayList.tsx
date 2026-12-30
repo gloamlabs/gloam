@@ -97,8 +97,8 @@ export function PayList({
   under?: ReactNode;
   /** Amounts are hidden on Home: this opens on what others see. */
   sealed?: boolean;
-  /** Where others see who is paid, and only the amounts are hidden (Solana): what they see of each, and the line under it. */
-  others?: { who: (x: Payee) => string; note: string };
+  /** Where others see who is paid, and only the amounts are hidden (Solana, Starknet): what they see of each, whose account shows when not everyone's does, whether that is only the most there can be, and the line under it. */
+  others?: { who: (x: Payee) => string; shown?: (x: Payee) => boolean; upTo?: boolean; note: string };
   onPress?: (x: Payee) => void;
   /** Who can be pressed, when not everyone can. */
   can?: (x: Payee) => boolean;
@@ -107,6 +107,7 @@ export function PayList({
   const width = useWindowDimensions().width - MARGIN * 2;
   const [view, setView] = useState<'you' | 'others'>(sealed ? 'others' : 'you');
   const mine = view === 'you';
+  const seen = others?.shown ? team.filter(others.shown).length : team.length;
   const glass = Math.min(team.length, GLASS_ROWS);
   const [open, setOpen] = useState(false);
   const folded = !open && team.length > FOLD;
@@ -127,8 +128,8 @@ export function PayList({
           <Amount value={total} size={42} />
         ) : (
           <Animated.View entering={FadeIn.duration(260)}>
-            <T size={42} weight="medium" tight tnum={false}>
-              {`${team.length} ${others ? (team.length === 1 ? 'account' : 'accounts') : 'payments'}`}
+            <T size={42} weight="medium" tight tnum={false} numberOfLines={1} adjustsFontSizeToFit>
+              {others ? (seen ? `${others.upTo ? 'Up to ' : ''}${seen} ${seen === 1 ? 'account' : 'accounts'}` : 'No accounts') : `${team.length} payments`}
             </T>
           </Animated.View>
         )}

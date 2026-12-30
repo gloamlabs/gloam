@@ -16,7 +16,7 @@
 import { Buffer } from 'buffer';
 import { strFromU8, unzipSync } from 'fflate';
 
-import { isSolanaPayee, newPersonId, payToProblem, weiOf } from './payroll';
+import { newPersonId, payeeKey, payToProblem, placeOf, weiOf, type Place } from './payroll';
 import type { PayrollPerson } from './payrollBook';
 
 /** Past this it isn't a list of people. Refused before it is read. */
@@ -47,11 +47,11 @@ const NO_COLUMNS = 'Couldn’t tell which column is which. Name them in the firs
 
 const starts = (b: Uint8Array, ...head: number[]) => head.every((x, i) => b[i] === x);
 
-/** `solana`: a team can be paid from there, so an address there is somewhere to pay someone. Without it, it is a public wallet like any other. */
-export function readPayrollFile(bytes: Uint8Array, solana = false): ReadList {
+/** `too`: where else a team can be paid from, so an address there is somewhere to pay someone. Without it, it is a public wallet like any other. */
+export function readPayrollFile(bytes: Uint8Array, too: readonly Place[] = []): ReadList {
   if (!bytes.length) return { error: 'That file is empty.' };
   if (bytes.length > FILE_MAX_BYTES) return { error: 'That file is too big to be a list of people.' };
-  if (starts(bytes, 0x50, 0x4b, 0x03, 0x04)) return readWorkbook(bytes, solana);
+  if (starts(bytes, 0x50, 0x4b, 0x03, 0x04)) return readWorkbook(bytes, too);
   if (starts(bytes, 0xd0, 0xcf, 0x11, 0xe0)) return { error: 'This is an older Excel file, or one with a password. Save it as .xlsx or CSV without one, then choose it again.' };
   if (starts(bytes, 0x25, 0x50, 0x44, 0x46)) return { error: 'This is a PDF. Choose the Excel or CSV version.' };
   let text: string;
@@ -61,14 +61,14 @@ export function readPayrollFile(bytes: Uint8Array, solana = false): ReadList {
     text = turned.swap16().toString('utf16le');
   } else text = Buffer.from(bytes).toString('utf8');
   if (text.includes('\u0000')) return { error: 'That isn’t a list the app can read. Choose an Excel or CSV file.' };
-  return readPayrollText(text, solana);
+  return readPayrollText(text, too);
 }
 
 /** Rows as text: a CSV file, or cells copied from a spreadsheet (those come with tabs between them). */
-export function readPayrollText(text: string, solana = false): ReadList {
+export function readPayrollText(text: string, too: readonly Place[] = []): ReadList {
   const { records, delimiter, error } = csvRecords(text);
   if (error) return { error };
-  return readRecords(records, delimiter, solana);
+  return readRecords(records, delimiter, too);
 }
 
 const DELIMITERS = ['\t', ',', ';'] as const;
@@ -217,7 +217,7 @@ function sheetRecords(xml: string, shared: string[]): Rec[] {
 
 const OTHER_ZIP = 'This isn’t an Excel or CSV file. In Numbers or Sheets, export it as Excel or CSV, then choose that.';
 
-function readWorkbook(bytes: Uint8Array, solana: boolean): ReadList {
+function readWorkbook(bytes: Uint8Array, too: readonly Place[]): ReadList {
   let size = 0;
   let files: Record<string, Uint8Array>;
   try {
@@ -255,7 +255,7 @@ function readWorkbook(bytes: Uint8Array, solana: boolean): ReadList {
     const id = /\s\w+:id\s*=\s*["']([^"']+)["']/.exec(s.attrs)?.[1];
     const xml = id ? part(targets.get(id) ?? '') : null;
     if (!xml) continue;
-    const got = readRecords(sheetRecords(xml, shared), ',', solana);
+    const got = readRecords(sheetRecords(xml, shared), ',', too);
     if (!('error' in got) && got.rows.length) return got;
     failed = !failed || 'error' in failed ? got : failed;
   }
@@ -275,7 +275,7 @@ const NOTE = ['note', 'notes', 'memo', 'message', 'reference', 'description'];
 /** Only ever a Gloam address: something else there is a mistake to point out. */
 const GLOAM = ['gloam address', 'gloam', 'gloam name', 'gloam id', 'gloam tag', 'paid to', 'pay to'];
 /** May as well hold a street, a bank or a public wallet: only a Gloam address or @name in it counts. */
-const PLACE = ['address', 'solana address', 'solana wallet', 'solana', 'wallet address', 'wallet', 'recipient address', 'recipient', 'send to', 'to', 'handle', 'username', 'account'];
+const PLACE = ['address', 'solana address', 'solana wallet', 'solana', 'starknet address', 'starknet wallet', 'starknet', 'wallet address', 'wallet', 'recipient address', 'recipient', 'send to', 'to', 'handle', 'username', 'account'];
 
 const DOLLARS = new Set(['USD', 'USDC', 'USDC.E', 'USDT', 'USDT0', 'USDG', 'PYUSD', 'PATHUSD', 'OUSD']);
 
@@ -296,12 +296,12 @@ function headerCurrency(h: string): string {
   return /^(USD|EUR|GBP|NGN|RWF|KES|CAD|AUD|INR|JPY|CHF|ZAR|GHS|BRL|SGD|EURC)$/.test(code) || DOLLARS.has(code) ? code : '';
 }
 
-const isWallet = (t: string, solana: boolean) => /^0x[0-9a-fA-F]{40}$/.test(t.trim()) || (!solana && isSolanaPayee(t));
-const payable = (t: string, solana: boolean) => Boolean(t.trim()) && payToProblem(t, solana ? 'too' : undefined) === null;
+const isWallet = (t: string, too: readonly Place[]) => /^0x[0-9a-fA-F]{40}$/.test(t.trim()) || ((place) => place !== null && !too.includes(place))(placeOf(t));
+const payable = (t: string, too: readonly Place[]) => Boolean(t.trim()) && payToProblem(t, { too }) === null;
 
 type Columns = { name: number; first: number; last: number; net: number; gross: number; currency: number; status: number; note: number; to: number; /** That column is only ever a Gloam address. */ gloam: boolean };
 
-function columnsOf(head: Cell[], body: Rec[], solana: boolean): Columns {
+function columnsOf(head: Cell[], body: Rec[], too: readonly Place[]): Columns {
   const keys = head.map((c) => headerKey(c.t));
   /** The first of `names` this file has, whose cells hold what is asked of them. */
   const find = (names: string[], holds?: (c: Cell) => boolean) => {
@@ -314,7 +314,7 @@ function columnsOf(head: Cell[], body: Rec[], solana: boolean): Columns {
     return m !== null && !('error' in m);
   };
   const gloam = find(GLOAM);
-  const place = find(PLACE, (c) => payable(c.t, solana));
+  const place = find(PLACE, (c) => payable(c.t, too));
   return {
     name: find(NAME),
     first: find(FIRST),
@@ -324,14 +324,14 @@ function columnsOf(head: Cell[], body: Rec[], solana: boolean): Columns {
     currency: find(CURRENCY),
     status: find(STATUS),
     note: find(NOTE),
-    to: gloam >= 0 ? gloam : place >= 0 ? place : find(PLACE, (c) => isWallet(c.t, solana)),
+    to: gloam >= 0 ? gloam : place >= 0 ? place : find(PLACE, (c) => isWallet(c.t, too)),
     gloam: gloam >= 0,
   };
 }
 const named = (c: Columns) => c.name >= 0 || (c.first >= 0 && c.last >= 0);
 
 /** A list with no names on its columns: one of words, one of amounts, and maybe one of addresses. Null when that isn't plain. */
-function bareColumns(records: Rec[], solana: boolean): Columns | null {
+function bareColumns(records: Rec[], too: readonly Place[]): Columns | null {
   const width = Math.max(...records.map((r) => r.cells.length));
   let net = -1;
   let to = -1;
@@ -342,7 +342,7 @@ function bareColumns(records: Rec[], solana: boolean): Columns | null {
     if (filled.every((c) => { const m = money(c); return m !== null && !('error' in m); })) {
       if (net >= 0) return null;
       net = i;
-    } else if (filled.every((c) => payable(c.t, solana) || isWallet(c.t, solana))) {
+    } else if (filled.every((c) => payable(c.t, too) || isWallet(c.t, too))) {
       if (to >= 0) return null;
       to = i;
     } else if (name < 0) name = i;
@@ -456,7 +456,7 @@ export function nameKey(name: string): string {
 const TOTALS = /^(grand\s+)?(sub\s*-?\s*)?totals?\b|^sum\b|^company\s+totals?\b|^all\s+(employees|people|workers)\b/i;
 const short = (s: string) => (s.length > 24 ? `${s.slice(0, 10)}…${s.slice(-4)}` : s);
 
-function readRecords(records: Rec[], delimiter: string, solana: boolean): ReadList {
+function readRecords(records: Rec[], delimiter: string, too: readonly Place[]): ReadList {
   if (!records.length) return { error: 'There is nothing in it.' };
   if (records.length > ROWS_MAX) return { error: 'That is too long to be a list of people.' };
   let at = -1;
@@ -464,7 +464,7 @@ function readRecords(records: Rec[], delimiter: string, solana: boolean): ReadLi
   let gross = false;
   // Reports often open with title lines, so the names of the columns may be some way down.
   for (let i = 0; i < Math.min(records.length - 1, 25); i++) {
-    const c = columnsOf(records[i].cells, records.slice(i + 1), solana);
+    const c = columnsOf(records[i].cells, records.slice(i + 1), too);
     if (!named(c)) continue;
     if (c.net >= 0) {
       at = i;
@@ -474,7 +474,7 @@ function readRecords(records: Rec[], delimiter: string, solana: boolean): ReadLi
     if (c.gross >= 0) gross = true;
   }
   if (!cols && gross) return { error: 'This file has gross pay but no net pay. People are paid what they take home, so add a column called Net pay.' };
-  cols ??= bareColumns(records, solana);
+  cols ??= bareColumns(records, too);
   if (!cols) return { error: NO_COLUMNS };
   const c = cols;
   const head = at >= 0 ? records[at].cells : null;
@@ -555,12 +555,12 @@ function readRecords(records: Rec[], delimiter: string, solana: boolean): ReadLi
     }
     let to = cell(r, c.to).trim();
     // A column that is only sometimes one: whatever else is in it says nothing about where to pay.
-    const unused = !c.gloam && isWallet(to, solana);
-    if (!c.gloam && !payable(to, solana)) to = '';
-    if (!to && c.to < 0 && payable(name, solana)) to = name;
-    const wrong = to ? payToProblem(to, solana ? 'too' : undefined) : null;
+    const unused = !c.gloam && isWallet(to, too);
+    if (!c.gloam && !payable(to, too)) to = '';
+    if (!to && c.to < 0 && payable(name, too)) to = name;
+    const wrong = to ? payToProblem(to, { too }) : null;
     if (wrong) {
-      skip(isWallet(to, solana) ? `${short(to)} is a public wallet. Put their @name or Gloam address, or nothing for a link.` : `“${short(to)}” isn’t an @name or Gloam address.`);
+      skip(isWallet(to, too) ? `${short(to)} is a public wallet. Put their @name or Gloam address, or nothing for a link.` : `“${short(to)}” isn’t an @name or Gloam address.`);
       continue;
     }
     const note = to ? clean(cell(r, c.note), 120) : '';
@@ -595,7 +595,7 @@ export function matchTeam(rows: readonly FileRow[], team: readonly PayrollPerson
   // Addresses first: one is worth more than a name.
   const by = new Map<FileRow, PayrollPerson>();
   for (const r of rows) {
-    const hit = r.to ? take((p) => p.to.toLowerCase() === r.to.toLowerCase()) : null;
+    const hit = r.to ? take((p) => payeeKey(p.to) === payeeKey(r.to)) : null;
     if (hit) by.set(r, hit);
   }
   for (const r of rows) {
@@ -606,7 +606,8 @@ export function matchTeam(rows: readonly FileRow[], team: readonly PayrollPerson
   const people = rows.map((r): Matched => {
     const old = by.get(r);
     const to = r.to || old?.to || '';
-    const note = to ? (r.note ?? old?.note) : undefined;
+    // Nothing can be said along with a link, or with a payment on Solana or Starknet.
+    const note = to && !placeOf(to) ? (r.note ?? old?.note) : undefined;
     const changed = old && weiOf(old.amount, 6) !== weiOf(r.amount, 6);
     return { person: { id: old?.id ?? newPersonId(), name: r.name, to, amount: r.amount, ...(note ? { note } : {}) }, ...(changed ? { was: old.amount } : {}), isNew: !old, twice: Boolean(r.twice) };
   });

@@ -19,7 +19,7 @@ import { fromB64, randomBytes, toB64 } from './vault/seal';
 export type PayrollPerson = {
   id: string;
   name: string;
-  /** Their @name, Gloam address or, for a team paid from Solana, their address there. Empty: they are paid with a claim link. */
+  /** Their @name, Gloam address or, for a team paid from Solana or Starknet, their address there. Empty: they are paid with a claim link. */
   to: string;
   /** What they get each time, as typed ("1400.50"). */
   amount: string;
@@ -58,9 +58,20 @@ export type PayrollRow = {
   /** Left while their payment was on its way, and the phone lost the record of it (./vault/lostKey): only they can say. */
   unsure?: true;
   paidAt?: number;
-  /** From Solana: the one-time account of their claim link, which the account's own list keeps (./chains/moves). */
+  /** From Solana or Starknet: the one-time account of their claim link, which the account's own list keeps (./chains/moves). */
   linkTo?: string;
+  /** From Starknet: that account is open, so it can be paid. */
+  linkOpen?: number;
 };
+/**
+ * The one transaction that is out, or about to be, on a chain of its own (./payrollChain): who is in it,
+ * and what tells whether it landed. On Solana: the notes it spends, its blockhash and what was signed. On
+ * Starknet: the notes it spends and makes, the block it was proven at, who gets what in it, and its fee.
+ */
+export type PayrollBatch = { rows: string[]; at: number; signature?: string } & (
+  | { nullifiers: string[]; blockhash: string; message: string; spends?: undefined }
+  | { spends: string[]; change: string[]; provedAt: number; pays: [to: string, amount: string][]; fee: string; /** Someone in it is paid for the first time. */ first?: true; nullifiers?: undefined }
+);
 export type PayrollStatus = 'running' | 'paused' | 'done' | 'ended';
 export type Payroll = {
   v: 1;
@@ -81,11 +92,13 @@ export type Payroll = {
   covers?: string;
   /** Sent to a second person to approve: the salt of that request, and their answer once it is back. */
   approval?: { title: string; salt: `0x${string}`; askedAt: number; reply?: RunApproval };
-  /** Paid from a private account on its own chain (./payrollSolana), not from a vault. */
-  account?: { chain: 'solana'; id: string; address: string };
-  /** From Solana: the one transfer that is out, or about to be, with who is in it and what tells whether it landed. */
-  batch?: { rows: string[]; nullifiers: string[]; blockhash: string; message: string; at: number; signature?: string };
-  /** From Solana: when the last one was handed over, since the relay takes so many a minute. */
+  /** Paid from a private account on its own chain (./payrollChain), not from a vault. */
+  account?: { chain: 'solana' | 'starknet'; id: string; address: string };
+  batch?: PayrollBatch;
+  /** From Starknet: Gloam's fee for one transaction, as it was agreed to, and what they came to so far. */
+  fee?: string;
+  fees?: string;
+  /** From Solana or Starknet: when the last one was handed over, since the relay takes so many a minute. */
   sentAt?: number;
 };
 /** What the list of paydays shows without opening each. */
@@ -130,7 +143,7 @@ export class PayrollGone extends Error {
 /** What of it another phone gets too (./accountBook): never a payday that isn't over. */
 export type PayrollKept = { team?: Team; policy?: ApprovalPolicy; books?: string; calendar?: PaydayCalendar; paydays?: Payroll[] };
 /** A finished payday as a copy keeps it: who, how much and when, not the address each was sent to. */
-export const slim = (p: Payroll): Payroll => ({ ...p, why: undefined, account: undefined, batch: undefined, sentAt: undefined, rows: p.rows.map((r) => ({ ...r, tag: undefined, linkTo: undefined })) });
+export const slim = (p: Payroll): Payroll => ({ ...p, why: undefined, account: undefined, batch: undefined, fee: undefined, sentAt: undefined, rows: p.rows.map((r) => ({ ...r, tag: undefined, linkTo: undefined, linkOpen: undefined })) });
 
 export type PayrollBook = {
   account: string;

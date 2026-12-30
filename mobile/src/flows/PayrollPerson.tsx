@@ -9,7 +9,7 @@ import { Pick } from '@/components/Picks';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { Face } from '@/flows/SendFlow';
-import { isSolanaPayee, newPersonId, payToProblem, weiOf } from '@/money/payroll';
+import { newPersonId, payeeKey, payToProblem, placeName, placeOf, weiOf, type PaidFrom } from '@/money/payroll';
 import type { PayrollPerson } from '@/money/payrollBook';
 import { personLabel, usePeople } from '@/people';
 import { font, usePalette } from '@/theme';
@@ -40,7 +40,7 @@ function Field({ label, paste, version = 0, ...input }: { label: string; paste?:
 type Pick2 = globalThis.Pick<TextInputProps, 'placeholder'>;
 
 /** One person on the team: who they are and where they are paid, then how much. */
-export function PayrollPersonPage({ person, taken, solana, onSave, onRemove, onClose, onBack }: { person: PayrollPerson | null; /** Where the others on the team are paid. */ taken: readonly string[]; /** The team can be paid from Solana too, or (`only`) it is. */ solana?: 'too' | 'only'; onSave: (p: PayrollPerson) => void; onRemove?: () => void; onClose: () => void; onBack: () => void }) {
+export function PayrollPersonPage({ person, taken, from, onSave, onRemove, onClose, onBack }: { person: PayrollPerson | null; /** Where the others on the team are paid. */ taken: readonly string[]; /** What the team is paid from. */ from: PaidFrom; onSave: (p: PayrollPerson) => void; onRemove?: () => void; onClose: () => void; onBack: () => void }) {
   const people = usePeople();
   const [step, setStep] = useState<'who' | 'amount'>('who');
   const [name, setName] = useState(person?.name ?? '');
@@ -49,9 +49,9 @@ export function PayrollPersonPage({ person, taken, solana, onSave, onRemove, onC
   const [amount, setAmount] = useState(person?.amount ?? '');
   const [version, setVersion] = useState(0);
   const [wrong, setWrong] = useState<string | null>(null);
-  const others = taken.map((t) => t.toLowerCase());
-  // Everyone saved there is an @name or a Gloam address, which Solana can't pay yet.
-  const known = person || to || solana === 'only' ? [] : people.saved.filter((s) => !others.includes(s.toLowerCase())).slice(0, 6);
+  const others = taken.map(payeeKey);
+  // Everyone saved there is an @name or a Gloam address, which Solana and Starknet can't pay yet.
+  const known = person || to || from.only ? [] : people.saved.filter((s) => !others.includes(payeeKey(s))).slice(0, 6);
   const put = (text: string, called?: string) => {
     setTo(text.trim());
     if (called && !name.trim()) setName(called);
@@ -59,7 +59,7 @@ export function PayrollPersonPage({ person, taken, solana, onSave, onRemove, onC
     setVersion((v) => v + 1);
   };
   const next = () => {
-    const why = !name.trim() ? 'Give them a name you will recognise.' : payToProblem(to, solana) ?? (to.trim() && others.includes(to.trim().toLowerCase()) ? 'Someone else on the team is already paid there.' : null);
+    const why = !name.trim() ? 'Give them a name you will recognise.' : payToProblem(to, from) ?? (to.trim() && others.includes(payeeKey(to)) ? 'Someone else on the team is already paid there.' : null);
     setWrong(why);
     if (!why) setStep('amount');
   };
@@ -101,13 +101,13 @@ export function PayrollPersonPage({ person, taken, solana, onSave, onRemove, onC
       <View style={{ paddingTop: 18, gap: 18 }}>
         <Field label="Name" text={name} version={version} autoFocus={!person} maxLength={40} onChangeText={setName} placeholder="Ada" autoCapitalize="words" returnKeyType="next" />
         <View style={{ gap: 8 }}>
-          <Field label="Paid to" text={to} version={version} paste={to ? undefined : (t) => put(t)} onChangeText={(t) => { setTo(t); setWrong(null); }} placeholder={solana === 'only' ? 'Solana address' : '@name or Gloam address'} autoCapitalize="none" spellCheck={false} />
+          <Field label="Paid to" text={to} version={version} paste={to ? undefined : (t) => put(t)} onChangeText={(t) => { setTo(t); setWrong(null); }} placeholder={from.only ? `${placeName(from.only)} address` : '@name or Gloam address'} autoCapitalize="none" spellCheck={false} />
           <T size={13} tone="soft">
             Leave it empty and you get a link to send them. The money waits inside it.
           </T>
         </View>
-        {/* A claim link carries no message, and nor does a payment on Solana. */}
-        {to.trim() && solana !== 'only' && !isSolanaPayee(to) ? <Field label="Note, only they see it" text={note} version={version} maxLength={120} onChangeText={setNote} placeholder="December" autoCapitalize="sentences" /> : null}
+        {/* A claim link carries no message, and nor does a payment on Solana or Starknet. */}
+        {to.trim() && !from.only && !placeOf(to) ? <Field label="Note, only they see it" text={note} version={version} maxLength={120} onChangeText={setNote} placeholder="December" autoCapitalize="sentences" /> : null}
         {known.length ? (
           <View>
             <T size={13} weight="medium" tone="soft">

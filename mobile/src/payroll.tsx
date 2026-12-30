@@ -9,19 +9,20 @@ import { AppState } from 'react-native';
 
 import type { BookPorts } from '@/money/accountBook';
 import { chains as engine } from '@/money/chains';
-import { SOLANA_ID } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
-import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
+import { linkPaid, linkUnsent } from '@/money/chains/moves';
 import { MONEY_NETWORKS } from '@/money/config';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
 import { useMoney } from '@/money/MoneyProvider';
 import { isoDay, reminders, type PaydayCalendar } from '@/money/paydayCalendar';
 import { sentId } from '@/money/multiSend';
-import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, resolvePeople, runPayroll, runShape, weiOf, type PayOrder, type PayrollStage } from '@/money/payroll';
+import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, placeAt, placeId, placeName, resolvePeople, runPayroll, runShape, weiOf, type PayOrder, type PayrollStage, type Place } from '@/money/payroll';
 import { approverKey, approverLabel, approversNext, approversNow, approverWallet, MAX_APPROVERS, parseApproverInput, readReply, requestLink, runSummary, type ApprovalPolicy, type Approver, type ContractCheck } from '@/money/payrollApproval';
 import { finished, NO_TEAM, PayrollGone, type Payroll, type PayrollHead, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
-import { checkSolanaPeople, draftSolanaPayroll, leaveOutSolana, NO_APPROVAL, runSolanaPayroll, SOLANA_DOLLARS, solanaMisfit, vaultMisfit, type SolanaPayrollDeps } from '@/money/payrollSolana';
+import { dollarsAt, draftChainPayroll, landedMoves, linkKept, misfit, type ChainNow, type ChainPayrollDeps } from '@/money/payrollChain';
+import { checkSolanaPeople, leaveOutSolana, NO_APPROVAL, runSolanaPayroll, type SolanaPayrollDeps } from '@/money/payrollSolana';
+import { checkStarknetPeople, leaveOutStarknet, NO_APPROVAL_STARKNET, runStarknetPayroll, starknetFees, type StarknetPayrollDeps } from '@/money/payrollStarknet';
 import { sentLinkState, type SentLinkState } from '@/money/spend';
 import { remindPaydays } from '@/notify';
 
@@ -29,6 +30,14 @@ import { remindPaydays } from '@/notify';
 export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string } | { ok: false; short: 0; /** What is in the way, in words. */ why: string };
 /** Dollars outside the vaults that a team can be paid from. */
 export type Pot = { chainId: number; symbol: string; network: string; usd: number };
+/** Where each person is paid, by their id, as it was checked. */
+export type Checked = {
+  tags: Map<string, string>;
+  /** Starknet: who is paid there for the first time, which shows their private account. */
+  first?: readonly string[];
+  /** Starknet: Gloam's fee for one payment, in base units, and in dollars about what they come to. */
+  fee?: { one: string; all: number };
+};
 
 /** Where the unfinished payday stands with the person who approves it. */
 export type ApprovalState =
@@ -51,8 +60,8 @@ export type PayrollApi = {
   /** The payday being paid, or the one that isn't finished. */
   current: Payroll | null;
   /** Who is being paid now, and how far that is. */
-  now: { row: string; /** Everyone in the same payment, where one pays several. */ rows?: readonly string[]; stage: PayrollStage } | null;
-  /** Dollars on Solana, where there are any. */
+  now: { row: string; /** Everyone in the same payment, where one pays several. */ rows?: readonly string[]; stage: PayrollStage | ChainNow['stage'] } | null;
+  /** Dollars on Solana and Starknet, where there are any. */
   pots: readonly Pot[];
   running: boolean;
   /** It stops once the person being paid now is. */
@@ -61,9 +70,9 @@ export type PayrollApi = {
   startOver: () => Promise<void>;
   cover: (people: PayrollPerson[], chainId: number, symbol: string) => Promise<Cover>;
   /** Where each person is paid, checked now. Throws in words, with their name. */
-  check: (people: PayrollPerson[], chainId: number, symbol: string) => Promise<Map<string, string>>;
+  check: (people: PayrollPerson[], chainId: number, symbol: string) => Promise<Checked>;
   /** Writes the payday down and starts paying. Resolves once it is written. */
-  start: (people: PayrollPerson[], tags: Map<string, string>, chainId: number, symbol: string, /** The day of the calendar it is for. */ covers?: string) => Promise<string>;
+  start: (people: PayrollPerson[], checked: Checked, chainId: number, symbol: string, /** The day of the calendar it is for. */ covers?: string) => Promise<string>;
   carryOn: () => void;
   stop: () => void;
   /** Leaves one person out of the unfinished payday, or ends it for everyone left. */
@@ -119,6 +128,12 @@ const contractCheck: ContractCheck = async ({ typed, text, signature, signer, ch
 };
 const say = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
 const NO_POTS: readonly Pot[] = [];
+const PLACES: readonly Place[] = ['solana', 'starknet'];
+const REFUSES: Record<Place, string> = { solana: NO_APPROVAL, starknet: NO_APPROVAL_STARKNET };
+const opening = (place: Place) => `Your ${placeName(place)} account is still opening.`;
+const PAUSED = 'Private payments on Starknet are paused for a moment. Try again later.';
+/** Just paid, a link can read as empty until Starknet's index has it. */
+const SETTLING_MS = 2 * 60_000;
 
 export function PayrollProvider({ children }: { children: ReactNode }) {
   const { payroll: port } = useMoney();
@@ -135,7 +150,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     latest.current = port;
   });
-  // The accounts on Solana, read the same way.
+  // The accounts on Solana and Starknet, read the same way.
   const chains = useChains();
   const there = useRef(chains);
   useEffect(() => {
@@ -143,46 +158,61 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
   });
   const { accounts } = chains;
   const pots = useMemo<readonly Pot[]>(() => {
-    const out = SOLANA_DOLLARS.flatMap((a) => {
-      const most = accounts.reduce((m, x) => (x.chain === 'solana' && (x.balances[a.id] ?? 0n) > m ? x.balances[a.id]! : m), 0n);
-      return most > 0n ? [{ chainId: SOLANA_ID, symbol: a.symbol, network: 'Solana', usd: Number(most) / 10 ** a.decimals }] : [];
-    });
+    const out = PLACES.flatMap((place) =>
+      dollarsAt(place).flatMap((a) => {
+        const most = accounts.reduce((m, x) => (x.chain === place && (x.balances[a.id] ?? 0n) > m ? x.balances[a.id]! : m), 0n);
+        return most > 0n ? [{ chainId: placeId(place), symbol: a.symbol, network: placeName(place), usd: Number(most) / 10 ** a.decimals }] : [];
+      }),
+    );
     return out.length ? out : NO_POTS;
   }, [accounts]);
-  /** The account on Solana a team is paid from: the one with the most of that coin. */
-  const payer = useCallback((symbol: string) => {
-    const asset = SOLANA_DOLLARS.find((a) => a.symbol === symbol);
-    const mine = there.current.accounts.filter((x) => x.chain === 'solana' && x.address).map((x) => ({ id: x.id, address: x.address, balance: (asset && x.balances[asset.id]) ?? 0n }));
+  /** The account there a team is paid from: the one with the most of that coin. */
+  const payer = useCallback((place: Place, symbol: string) => {
+    const asset = dollarsAt(place).find((a) => a.symbol === symbol);
+    const mine = there.current.accounts.filter((x) => x.chain === place && x.address).map((x) => ({ id: x.id, address: x.address, balance: (asset && x.balances[asset.id]) ?? 0n }));
     return mine.sort((a, b) => (a.balance === b.balance ? 0 : a.balance > b.balance ? -1 : 1))[0] ?? null;
   }, []);
-  /** What a payday from Solana does there, in the account it was agreed for. */
-  const onSolana = useCallback((id: string): Omit<SolanaPayrollDeps, 'book' | 'currentAccount' | 'shouldStop' | 'onChange'> => {
-    // Each opens the account first if the page lost it, and keeps what the account learned.
+  /** Gloam's fee for one payment on Starknet now, in base units. Throws in words while there is none to pay. */
+  const starknetFee = useCallback(async (id: string, symbol: string) => {
+    const relay = await there.current.act(id, () => engine.starknet.relay(id), false);
+    const fee = relay.fees[dollarsAt('starknet').find((a) => a.symbol === symbol)!.id];
+    if (!relay.on || !relay.funded || fee == null) throw new Error(PAUSED);
+    return BigInt(fee);
+  }, []);
+  /** What a payday from either does in the account it was agreed for: opened again first if the page lost it, with what the account learned kept. */
+  const deps = useCallback((place: Place, id: string) => {
     const act = <T,>(job: () => Promise<T>) => there.current.act(id, job, false);
-    return {
+    const keep = async (asset: string, amount: bigint, made: { url: string; address: string }) => {
+      await there.current.remember(id, linkKept(place, asset, amount, made, Date.now()));
+      return made.address;
+    };
+    const both = {
+      linkAt: async (to) => (await there.current.linkAt(id, to))?.url ?? null,
+      unmakeLink: (to) => there.current.edit(id, (l) => linkUnsent(l, to)),
+      landed: async (p, rows, tx) => {
+        const { links, out } = landedMoves(p, rows, tx, Date.now());
+        for (const x of links) await there.current.edit(id, (l) => linkPaid(l, x.to, x.paid));
+        if (out) await there.current.remember(id, out);
+      },
+    } satisfies Partial<ChainPayrollDeps>;
+    const solana: Omit<SolanaPayrollDeps, 'book' | 'currentAccount'> = {
+      ...both,
       build: (asset, people) => act(() => engine.solana.teamBuild(id, asset, people)),
       send: (batch) => act(() => engine.solana.teamSend(id, batch)),
       drop: (batch) => act(() => engine.solana.teamDrop(id, batch)),
       look: (b) => act(() => engine.solana.teamLook(id, b)),
-      makeLink: async (asset, amount) => {
-        const made = await act(() => engine.solana.linkStart(id, asset, amount));
-        const units = amount.toString();
-        const kept: ChainMoveRecord = { v: 1, chain: 'solana', tx: made.address, kind: 'link', asset, amount: units, got: units, fee: '0', to: made.address, at: Date.now(), explorer: null, usd: null, link: made.url };
-        await there.current.remember(id, kept);
-        return made.address;
-      },
-      linkAt: async (to) => (await there.current.linkAt(id, to))?.url ?? null,
-      unmakeLink: (to) => there.current.edit(id, (l) => linkUnsent(l, to)),
-      landed: async (p, rows, tx) => {
-        const at = Date.now();
-        const explorer = `https://solscan.io/tx/${tx}`;
-        for (const r of rows) if (r.linkTo) await there.current.edit(id, (l) => linkPaid(l, r.linkTo!, { tx, fee: '0', explorer, at }));
-        const people = rows.filter((r) => r.tag);
-        if (!people.length) return;
-        const units = people.reduce((s, r) => s + BigInt(r.amountWei), 0n).toString();
-        await there.current.remember(id, { v: 1, chain: 'solana', tx, kind: 'out', asset: p.asset, amount: units, got: units, fee: '0', to: people[0].tag!, at, explorer, usd: null, ...(people.length > 1 ? { people: people.length } : {}) });
-      },
+      makeLink: async (asset, amount) => keep(asset, amount, await act(() => engine.solana.linkStart(id, asset, amount))),
     };
+    const starknet: Omit<StarknetPayrollDeps, 'book' | 'currentAccount'> = {
+      ...both,
+      build: (asset, people, maxFee) => act(() => engine.starknet.teamBuild(id, asset, people, maxFee)),
+      send: (batch) => act(() => engine.starknet.teamSend(id, batch)),
+      drop: (batch) => act(() => engine.starknet.teamDrop(id, batch)),
+      look: (b, asset) => act(() => engine.starknet.teamLook(id, asset, b)),
+      makeLink: async (asset, amount) => keep(asset, amount, await act(() => engine.starknet.teamLink(id, asset, amount))),
+      openLink: (link) => act(() => engine.starknet.teamLinkOpen(id, link)),
+    };
+    return { solana, starknet };
   }, []);
   const patch = useCallback((who: string, f: (k: Loaded) => Loaded) => setKept((k) => (k && k.account === who ? f(k) : k)), []);
 
@@ -210,7 +240,11 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
           },
         };
         const out = from
-          ? await there.current.act(from.id, () => runSolanaPayroll(id, { ...onSolana(from.id), ...watched, currentAccount: at.deps.currentAccount }))
+          ? await there.current.act(from.id, () => {
+              const on = deps(from.chain, from.id);
+              const more = { ...watched, currentAccount: at.deps.currentAccount };
+              return from.chain === 'starknet' ? runStarknetPayroll(id, { ...on.starknet, ...more }) : runSolanaPayroll(id, { ...on.solana, ...more });
+            })
           : await runPayroll(id, { ...at.deps, ...watched, contractCheck, runs: at.runs, notes: () => at.notes() });
         patch(at.account, (k) => ({ ...k, current: out }));
       } catch (e) {
@@ -227,7 +261,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         latest.current?.refresh();
       }
     },
-    [patch, onSolana],
+    [patch, deps],
   );
 
   // Read once per account. A payday the app was closed in the middle of is shown as it stands, and waits for the person.
@@ -255,7 +289,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
 
   // What the approver's word is worth right now: read again when the payday, the rule or the hour changes.
   const [clock, setClock] = useState(() => Date.now());
-  // One from Solana can't be approved: it is refused where someone has to (money/payrollSolana).
+  // One from Solana or Starknet can't be approved: it is refused where someone has to (money/payrollChain).
   const unpaid = kept?.account === account && kept.current && !kept.current.account && !finished(kept.current.status) ? kept.current : null;
   const policy = kept?.account === account ? kept.policy : null;
   const calendar = kept?.account === account ? kept.calendar : null;
@@ -346,18 +380,26 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
       },
       cover: async (people, chainId, symbol) => {
         const no = (why: string): Cover => ({ ok: false, short: 0, why });
-        if (chainId === SOLANA_ID) {
-          const from = payer(symbol);
-          if (!from && there.current.unread.includes('solana')) return no('Your Solana account is still opening.');
-          if (inForce.length) return no(NO_APPROVAL);
-          const wrong = solanaMisfit(people, from?.address);
+        const place = placeAt(chainId);
+        if (place) {
+          const from = payer(place, symbol);
+          if (!from && there.current.unread.includes(place)) return no(opening(place));
+          if (inForce.length) return no(REFUSES[place]);
+          const wrong = misfit(people, place, from?.address);
           if (wrong) return no(wrong);
-          const { decimals } = SOLANA_DOLLARS.find((a) => a.symbol === symbol)!;
-          const need = people.reduce((s, x) => s + (weiOf(x.amount, decimals) ?? 0n), 0n);
+          const { decimals } = dollarsAt(place).find((a) => a.symbol === symbol)!;
+          const links = people.filter((x) => !x.to.trim()).length;
+          let need = people.reduce((s, x) => s + (weiOf(x.amount, decimals) ?? 0n), 0n);
+          // The least the fees can be: who is paid for the first time is asked when it is reviewed.
+          if (place === 'starknet' && from && people.length) {
+            const one = await starknetFee(from.id, symbol).catch((e: unknown) => say(e));
+            if (typeof one === 'string') return no(one);
+            need += starknetFees({ ready: people.length - links, first: 0, links }, one);
+          }
           const have = from?.balance ?? 0n;
           return need > have ? { ok: false, short: Number(need - have) / 10 ** decimals } : { ok: true };
         }
-        const wrong = vaultMisfit(people);
+        const wrong = misfit(people, null);
         if (wrong) return no(wrong);
         const { net, token } = port.find(chainId, symbol);
         const rows = people.map((x) => ({ id: x.id, amountWei: weiOf(x.amount, token.decimals) ?? 0n, link: !x.to.trim() })).filter((r) => r.amountWei > 0n);
@@ -366,20 +408,30 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         return 'row' in got ? { ok: false, short: 0, name: people.find((x) => x.id === got.row)?.name ?? 'someone' } : { ok: false, short: Number(got.shortWei) / 10 ** token.decimals };
       },
       check: async (people, chainId, symbol) => {
-        if (chainId !== SOLANA_ID) return resolvePeople(people);
-        const from = payer(symbol);
-        if (!from) throw new Error('Your Solana account is still opening. Try again in a moment.');
-        return checkSolanaPeople(people, from.address, (owners) => there.current.act(from.id, () => engine.solana.canPay(from.id, owners), false));
+        const place = placeAt(chainId);
+        if (!place) return { tags: await resolvePeople(people) };
+        const from = payer(place, symbol);
+        if (!from) throw new Error(`${opening(place)} Try again in a moment.`);
+        const act = <T,>(job: () => Promise<T>) => there.current.act(from.id, job, false);
+        if (place === 'solana') return { tags: await checkSolanaPeople(people, from.address, (owners) => act(() => engine.solana.canPay(from.id, owners))) };
+        const { id: asset, decimals } = dollarsAt(place).find((a) => a.symbol === symbol)!;
+        const one = await starknetFee(from.id, symbol);
+        const { tags, first } = await checkStarknetPeople(people, from.address, (owners) => act(() => engine.starknet.canPay(from.id, asset, owners)));
+        const all = starknetFees({ ready: tags.size - first.length, first: first.length, links: people.length - tags.size }, one);
+        return { tags, first, fee: { one: one.toString(), all: Number(all) / 10 ** decimals } };
       },
-      start: async (people, tags, chainId, symbol, covers) => {
+      start: async (people, { tags, first, fee }, chainId, symbol, covers) => {
         if (going.current) throw new Error('A payday is already running.');
         const last = await port.book.current();
         if (last && !finished(last.status)) throw new Error('The last payday isn’t finished. Carry on with it, or end it first.');
-        if (chainId === SOLANA_ID) {
-          if (approversNow((await port.book.read()).policy, Date.now()).length) throw new Error(NO_APPROVAL);
-          const from = payer(symbol);
-          if (!from) throw new Error('Your Solana account is still opening. Try again in a moment.');
-          const p = draftSolanaPayroll({ people, tags, account: from, symbol, balance: from.balance, covers });
+        const place = placeAt(chainId);
+        if (place) {
+          if (approversNow((await port.book.read()).policy, Date.now()).length) throw new Error(REFUSES[place]);
+          const from = payer(place, symbol);
+          if (!from) throw new Error(`${opening(place)} Try again in a moment.`);
+          const one = fee ? BigInt(fee.one) : null;
+          const all = one === null ? 0n : starknetFees({ ready: tags.size - (first?.length ?? 0), first: first?.length ?? 0, links: people.length - tags.size }, one);
+          const p = draftChainPayroll({ place, people, tags, account: from, symbol, balance: from.balance, covers, ...(one === null ? {} : { fee: { one, all } }) });
           await port.book.put(p);
           patch(account, (k) => ({ ...k, current: p, problem: null }));
           void run(p.id);
@@ -405,7 +457,12 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
       leave: async (who) => {
         if (!mine?.current) return;
         const from = mine.current.account;
-        const out = from ? await leaveOutSolana(mine.current.id, who, { ...onSolana(from.id), book: port.book }) : await leaveOut(mine.current.id, who, { ...port.deps, book: port.book, runs: port.runs });
+        const { id } = mine.current;
+        const out = !from
+          ? await leaveOut(id, who, { ...port.deps, book: port.book, runs: port.runs })
+          : from.chain === 'starknet'
+            ? await leaveOutStarknet(id, who, { ...deps('starknet', from.id).starknet, book: port.book })
+            : await leaveOutSolana(id, who, { ...deps('solana', from.id).solana, book: port.book });
         const f = await port.book.read();
         patch(account, (k) => ({ ...k, ...f, current: out }));
         port.refresh();
@@ -481,6 +538,11 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
           if (!kept) return null;
           const { url, used } = kept;
           if (used) return { url, state: used };
+          if (of.account.chain === 'starknet') {
+            const r = await engine.starknet.readLink(url).catch(() => null);
+            const state: SentLinkState = !r || r.locked ? 'unknown' : BigInt(r.balance) > 0n ? 'open' : r.open && row.paidAt && Date.now() - row.paidAt > SETTLING_MS ? 'claimed' : 'unknown';
+            return { url, state };
+          }
           const r = await engine.solana.readLink(url).catch(() => null);
           const state: SentLinkState = !r || r.locked ? 'unknown' : Object.values(r.unspent).some((v) => BigInt(v) > 0n) ? 'open' : r.notes > 0 ? 'claimed' : 'unknown';
           return { url, state };
@@ -490,12 +552,18 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         return got ? { url: got.url, state: got.state } : null;
       },
     };
-  }, [port, account, kept, busy, now, stopping, patch, run, clock, today, approval, pots, payer, onSolana]);
+  }, [port, account, kept, busy, now, stopping, patch, run, clock, today, approval, pots, payer, starknetFee, deps]);
 
   return <PayrollCtx.Provider value={value}>{children}</PayrollCtx.Provider>;
 }
 
 /** The networks and coins a team can be paid from: dollars only. */
-export const payFrom = (chainId: number, symbol: string) => (chainId === SOLANA_ID ? SOLANA_DOLLARS.some((a) => a.symbol === symbol) : MONEY_NETWORKS.some((n) => n.chainId === chainId && n.stables.some((t) => t.symbol === symbol)));
+export function payFrom(chainId: number, symbol: string): boolean {
+  const place = placeAt(chainId);
+  return place ? dollarsAt(place).some((a) => a.symbol === symbol) : MONEY_NETWORKS.some((n) => n.chainId === chainId && n.stables.some((t) => t.symbol === symbol));
+}
 /** What the network a payday is paid from is called. */
-export const payNetwork = (chainId: number) => (chainId === SOLANA_ID ? 'Solana' : (MONEY_NETWORKS.find((n) => n.chainId === chainId)?.name ?? null));
+export function payNetwork(chainId: number): string | null {
+  const place = placeAt(chainId);
+  return place ? placeName(place) : (MONEY_NETWORKS.find((n) => n.chainId === chainId)?.name ?? null);
+}

@@ -24,7 +24,8 @@ import { MULTI_SEND } from '@/data/flags';
 
 import { spendable } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
-import { solanaAddressProblem } from './chains/rules';
+import { CHAIN_NETWORK, SOLANA_ID, STARKNET_ID } from './chains/assets';
+import { solanaAddressProblem, starknetAddressProblem } from './chains/rules';
 import { lookupName, nameFromPayInput, type NameRecord } from './names';
 import { endSavedPayment, newRunId, planPrivateSend, resumeSavedPayment, savePayrollPayment, sentId } from './multiSend';
 import { approversNow, checkRunApproval, newSalt, type ApprovalCheck, type ApprovalLine, type ApprovalPolicy, type ContractCheck, type RunShape } from './payrollApproval';
@@ -55,16 +56,29 @@ export function weiOf(typed: string, decimals: number): bigint | null {
   return v > 0n ? v : null;
 }
 
-/** Whether this is written like a Solana address. That there is a private account there is asked of Solana. */
-export const isSolanaPayee = (to: string) => solanaAddressProblem(to) === null;
+/** Where a team can be paid besides the vaults: private accounts on their own chains. */
+export type Place = 'solana' | 'starknet';
+const PLACES: readonly Place[] = ['solana', 'starknet'];
+export const placeName = (p: Place) => CHAIN_NETWORK[p];
+export const placeId = (p: Place) => (p === 'solana' ? SOLANA_ID : STARKNET_ID);
+export const placeAt = (chainId: number | undefined): Place | null => PLACES.find((p) => placeId(p) === chainId) ?? null;
+/** The place this is written like an address of. That there is a private account at it is asked of that chain. */
+export const placeOf = (to: string): Place | null => (solanaAddressProblem(to) === null ? 'solana' : starknetAddressProblem(to) === null ? 'starknet' : null);
+/** The same person written two ways is the same: Starknet leaves zeros off the front, names come in capitals. */
+export function payeeKey(to: string): string {
+  const t = to.trim();
+  const place = placeOf(t);
+  return place === 'starknet' ? `0x${BigInt(t).toString(16)}` : place ? t : t.toLowerCase();
+}
 
-/**
- * What is wrong with where a person is paid, or null. A wallet address is refused: paying one would be public.
- * `solana`: a team can be paid from there too, so an address there is fine, or (`only`) it is, so nothing else is.
- */
-export function payToProblem(to: string, solana?: 'too' | 'only'): string | null {
-  if (isSolanaPayee(to)) return solana ? null : 'That is a Solana address, and you have no dollars there to pay it from. Use their @name or Gloam address, or leave it empty to pay with a link.';
-  if (solana === 'only' && to.trim()) return 'This team is paid from Solana. Use their Solana address, or leave it empty to pay with a link.';
+/** What a team is paid from: `only` that place, or a vault, with dollars in the places in `too`. */
+export type PaidFrom = { only?: Place; too?: readonly Place[] };
+
+/** What is wrong with where a person is paid, or null. A wallet address is refused: paying one would be public. */
+export function payToProblem(to: string, from: PaidFrom = {}): string | null {
+  const place = placeOf(to);
+  if (from.only) return !to.trim() || place === from.only ? null : `This team is paid from ${placeName(from.only)}. Use their ${placeName(from.only)} address, or leave it empty to pay with a link.`;
+  if (place) return from.too?.includes(place) ? null : `That is a ${placeName(place)} address, and you have no dollars there to pay it from. Use their @name or Gloam address, or leave it empty to pay with a link.`;
   const r = classifyRecipient(to);
   if (r.kind === 'address') return 'That is a public wallet, and paying it would show the amount. Use their @name or Gloam address, or leave it empty to pay with a link.';
   return r.kind === 'bad' ? r.why : null;

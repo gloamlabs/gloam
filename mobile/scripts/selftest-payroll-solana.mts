@@ -32,7 +32,8 @@ const { isMoveRecord, linkPaid, linkUnsent, recordMove, recordPayee, withMove } 
 const { payToProblem } = await import('../src/money/payroll');
 const { createPayrollBook, finished, headOf, slim } = await import('../src/money/payrollBook');
 const { matchTeam, readPayrollText } = await import('../src/money/payrollFile');
-const { BATCH_MAX, checkSolanaPeople, draftSolanaPayroll, GAP_MS, GIVE_UP_MS, leaveOutSolana, limitedFor, NO_APPROVAL, runSolanaPayroll, solanaMisfit, vaultMisfit } = await import('../src/money/payrollSolana');
+const { draftChainPayroll, limitedFor, misfit } = await import('../src/money/payrollChain');
+const { BATCH_MAX, checkSolanaPeople, GAP_MS, GIVE_UP_MS, leaveOutSolana, NO_APPROVAL, runSolanaPayroll } = await import('../src/money/payrollSolana');
 const { holds, whoSpent } = await import('./chains/solanaMine.mjs');
 
 const OWNER = '0x0000000000000000000000000000000000000001';
@@ -258,7 +259,7 @@ const tagsOf = (people: PayrollPerson[]) => new Map(people.filter((x) => x.to).m
 const total = (people: PayrollPerson[]) => people.reduce((s, x) => s + usd(Number(x.amount)), 0n);
 
 async function begin(w: World, people: PayrollPerson[]) {
-  const p = draftSolanaPayroll({ people, tags: tagsOf(people), account: { id: ID, address: ME }, symbol: 'USDC', balance: [...w.notes.values()].reduce((s, v) => s + v, 0n), now: w.clock() });
+  const p = draftChainPayroll({ place: 'solana', people, tags: tagsOf(people), account: { id: ID, address: ME }, symbol: 'USDC', balance: [...w.notes.values()].reduce((s, v) => s + v, 0n), now: w.clock() });
   await w.book.put(p);
   return p;
 }
@@ -590,17 +591,17 @@ await test('what is written down: the batch before it goes, and none of it in a 
 await test('who can be paid from where, in words', async () => {
   const sol = addr(1);
   const tag = '@ada';
-  assert.equal(solanaMisfit([{ name: 'Ada', to: sol }, { name: 'Ben', to: '' }]), null);
-  assert.match(solanaMisfit([{ name: 'Ada', to: tag }])!, /^Ada has no Solana address here/);
-  assert.match(solanaMisfit([{ name: 'Me', to: ME }], ME)!, /your own Solana account/);
-  assert.match(vaultMisfit([{ name: 'Ada', to: tag }, { name: 'Ben', to: sol }])!, /^Ben is paid on Solana/);
-  assert.equal(vaultMisfit([{ name: 'Ada', to: tag }, { name: 'Ben', to: '' }]), null);
+  assert.equal(misfit([{ name: 'Ada', to: sol }, { name: 'Ben', to: '' }], 'solana'), null);
+  assert.match(misfit([{ name: 'Ada', to: tag }], 'solana')!, /^Ada has no Solana address here/);
+  assert.match(misfit([{ name: 'Me', to: ME }], 'solana', ME)!, /your own Solana account/);
+  assert.match(misfit([{ name: 'Ada', to: tag }, { name: 'Ben', to: sol }], null)!, /^Ben is paid on Solana/);
+  assert.equal(misfit([{ name: 'Ada', to: tag }, { name: 'Ben', to: '' }], null), null);
   assert.match(payToProblem(sol)!, /Solana address/);
-  assert.equal(payToProblem(sol, 'too'), null);
-  assert.equal(payToProblem(tag, 'too'), null);
-  assert.equal(payToProblem('', 'only'), null);
-  assert.match(payToProblem(tag, 'only')!, /paid from Solana/);
-  assert.match(payToProblem('0x4c1D000000000000000000000000000000007e1a', 'only')!, /paid from Solana/);
+  assert.equal(payToProblem(sol, { too: ['solana'] }), null);
+  assert.equal(payToProblem(tag, { too: ['solana'] }), null);
+  assert.equal(payToProblem('', { only: 'solana' }), null);
+  assert.match(payToProblem(tag, { only: 'solana' })!, /paid from Solana/);
+  assert.match(payToProblem('0x4c1D000000000000000000000000000000007e1a', { only: 'solana' })!, /paid from Solana/);
 
   const people = [person(1, '5'), person(2, '6'), person(3, '7', true)];
   const asked: string[][] = [];
@@ -610,7 +611,7 @@ await test('who can be paid from where, in words', async () => {
   await assert.rejects(checkSolanaPeople(people, ME, async () => ({ [addr(1)]: true })), /^SpendRefused: Person 2 has no private account|Person 2 has no private account/);
   assert.equal((await checkSolanaPeople([person(3, '7', true)], ME, async () => assert.fail('nobody to ask about'))).size, 0);
 
-  const draft = (list: PayrollPerson[], balance = usd(100), symbol = 'USDC', tags = tagsOf(list)) => draftSolanaPayroll({ people: list, tags, account: { id: ID, address: ME }, symbol, balance });
+  const draft = (list: PayrollPerson[], balance = usd(100), symbol = 'USDC', tags = tagsOf(list)) => draftChainPayroll({ place: 'solana', people: list, tags, account: { id: ID, address: ME }, symbol, balance });
   assert.throws(() => draft(people, usd(17)), /1 USDC short on Solana/);
   assert.throws(() => draft([]), /Add someone/);
   assert.throws(() => draft(people, usd(100), 'SOL'), /from dollars/);
@@ -621,13 +622,13 @@ await test('who can be paid from where, in words', async () => {
 
 await test('a file with Solana addresses in it: somewhere to pay where Solana can pay, a public wallet where it can’t', () => {
   const csv = `Name,Amount,Solana address\nAda,5,${addr(1)}\nBen,6,`;
-  const on = readPayrollText(csv, true);
+  const on = readPayrollText(csv, ['solana']);
   assert.ok(!('error' in on));
   assert.deepEqual([on.rows.map((r) => r.to), on.wallets], [[addr(1), ''], 0]);
   const off = readPayrollText(csv);
   assert.ok(!('error' in off));
   assert.deepEqual([off.rows.map((r) => r.to), off.wallets], [['', ''], 1]);
-  const bare = readPayrollText(`Ada\t5\t${addr(1)}\nBen\t6\t@ben`, true);
+  const bare = readPayrollText(`Ada\t5\t${addr(1)}\nBen\t6\t@ben`, ['solana']);
   assert.ok(!('error' in bare));
   assert.deepEqual(bare.rows.map((r) => r.to), [addr(1), '@ben']);
   assert.equal(matchTeam(on.rows, [person(1, '3')]).people[0].was, '3');
@@ -642,7 +643,7 @@ await test('its row in Activity: one payment to several people, with nobody to o
   assert.equal(recordPayee(r), null);
   assert.ok(recordPayee({ ...r, people: undefined }));
   for (const people of [1, 16, 2.5]) assert.ok(!isMoveRecord({ ...r, people }));
-  assert.ok(!isMoveRecord({ ...r, chain: 'starknet', asset: 'usdc', people: 4 }));
+  assert.ok(isMoveRecord({ ...r, chain: 'starknet', people: 28 }) && !isMoveRecord({ ...r, chain: 'starknet', people: 29 }) && !isMoveRecord({ ...r, chain: 'stellar', people: 2 }));
 });
 
 await test('which transaction is ours: by what it made, never by whose money it spent', () => {

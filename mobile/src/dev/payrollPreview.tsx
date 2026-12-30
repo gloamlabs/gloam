@@ -8,11 +8,12 @@ import type { Approver } from '@/money/payrollApproval';
 import { addDays, isoDay, withPaid, type PaydayCalendar } from '@/money/paydayCalendar';
 import { headOf, NO_TEAM, type Payroll, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { PeoplePreview } from '@/people';
-import { SOLANA_ID } from '@/money/chains/assets';
-import { solanaMisfit, vaultMisfit } from '@/money/payrollSolana';
+import { SOLANA_ID, STARKNET_ID } from '@/money/chains/assets';
+import { placeAt } from '@/money/payroll';
+import { misfit } from '@/money/payrollChain';
 import { PayrollCtx, type ApprovalState, type PayrollApi } from '@/payroll';
 
-export type PayrollLook = 'pay-ask' | 'pay-yes' | 'pay-no' | 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone' | 'pay-due' | 'pay-late' | 'pay-when' | 'pay-sol' | 'pay-sol-mix' | 'pay-sol-run' | 'pay-sol-over';
+export type PayrollLook = 'pay-ask' | 'pay-yes' | 'pay-no' | 'pay-empty' | 'pay-team' | 'pay-short' | 'pay-run' | 'pay-stop' | 'pay-over' | 'pay-gone' | 'pay-due' | 'pay-late' | 'pay-when' | 'pay-sol' | 'pay-sol-mix' | 'pay-sol-run' | 'pay-sol-over' | 'pay-stark' | 'pay-stark-links' | 'pay-stark-run' | 'pay-stark-over';
 export const PAYROLL_LOOKS: { key: PayrollLook; label: string }[] = [
   { key: 'pay-empty', label: 'Payroll, nobody yet' },
   { key: 'pay-team', label: 'Payroll, a team' },
@@ -31,6 +32,10 @@ export const PAYROLL_LOOKS: { key: PayrollLook; label: string }[] = [
   { key: 'pay-sol-mix', label: 'Payroll from Solana, someone who can’t be paid there' },
   { key: 'pay-sol-run', label: 'Payroll from Solana, being paid' },
   { key: 'pay-sol-over', label: 'Payroll from Solana, paid' },
+  { key: 'pay-stark', label: 'Payroll from Starknet' },
+  { key: 'pay-stark-links', label: 'Payroll from Starknet, opening a link' },
+  { key: 'pay-stark-run', label: 'Payroll from Starknet, being paid' },
+  { key: 'pay-stark-over', label: 'Payroll from Starknet, paid' },
 ];
 
 const KNOWN = ['@ada', '@ben'];
@@ -41,19 +46,21 @@ const PEOPLE: PayrollPerson[] = [
   { id: 'c', name: 'Kris', to: '', amount: '900' },
   { id: 'd', name: 'Romeo', to: 'gloamr3.sample', amount: '1100' },
 ];
-/** The same people, paid on Solana. */
-const THERE: PayrollPerson[] = PEOPLE.map(({ note: _, ...x }, i) => ({ ...x, to: x.to ? ['7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', '', '4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T'][i] : '' }));
+/** The same people, paid on Solana or Starknet. */
+const at = (to: string[]): PayrollPerson[] => PEOPLE.map(({ note: _, ...x }, i) => ({ ...x, to: to[i] }));
+const THERE = at(['7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', '', '4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T']);
+const STARK = at(['0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d', '0x068f5c6a61780768455de69077e07e89787839bf8166decfbf92b645209c0fb8', '', '0x01176a1bd84444c89232ec27754698e5d2e7e1a7f1539f12027f28b23ec9f3d8']);
 const row = (x: PayrollPerson, state: PayrollRow['state']): PayrollRow => ({ id: x.id, person: x.id, name: x.name, to: x.to, amountWei: `${Math.round(Number(x.amount) * 1e6)}`, state, runId: '0'.repeat(32), ...(state === 'paid' ? { paidAt: Date.now() } : {}) });
 const payday = (people: PayrollPerson[], states: PayrollRow['state'][], status: Payroll['status'], at = Date.now(), why?: string): Payroll => ({
   v: 1, id: '1'.repeat(32), createdAt: at, chainId: 8453, pool: '0x', asset: '0x', symbol: 'USDC', decimals: 6, rows: people.map((x, i) => row(x, states[i] ?? 'waiting')), order: people.map((x) => x.id), status, why,
 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const thereOver = (states: PayrollRow['state'][], status: Payroll['status']): Payroll => ({ ...payday(THERE, states, status), chainId: SOLANA_ID, pool: '', asset: 'usdc' });
+const thereOver = (states: PayrollRow['state'][], status: Payroll['status'], stark = false): Payroll => ({ ...payday(stark ? STARK : THERE, states, status), chainId: stark ? STARKNET_ID : SOLANA_ID, pool: '', asset: 'usdc', ...(stark && status === 'done' ? { fees: '1000000' } : {}) });
 
 export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: () => void }) {
   const money = useMoney();
-  const [team, setTeam] = useState<Team>(look === 'pay-empty' ? NO_TEAM : look === 'pay-sol-mix' ? { people: PEOPLE, chainId: SOLANA_ID, symbol: 'USDC' } : look.startsWith('pay-sol') ? { people: THERE, chainId: SOLANA_ID, symbol: 'USDC' } : { people: PEOPLE });
+  const [team, setTeam] = useState<Team>(look === 'pay-empty' ? NO_TEAM : look === 'pay-sol-mix' ? { people: PEOPLE, chainId: SOLANA_ID, symbol: 'USDC' } : look.startsWith('pay-sol') ? { people: THERE, chainId: SOLANA_ID, symbol: 'USDC' } : look.startsWith('pay-stark') ? { people: STARK, chainId: STARKNET_ID, symbol: 'USDC' } : { people: PEOPLE });
   const [current, setCurrent] = useState<Payroll | null>(() =>
     look === 'pay-run'
       ? payday(PEOPLE, ['paid', 'paying'], 'running')
@@ -61,8 +68,12 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
         ? payday(PEOPLE, ['paid', 'waiting'], 'paused', Date.now(), '@robin points to a different Gloam address than when you approved this. Check with Robin, or tap their name to leave them out.')
         : look === 'pay-sol-run'
           ? thereOver(['paying', 'paying', 'waiting', 'paying'], 'running')
-        : look === 'pay-sol-over'
-          ? thereOver(['paid', 'paid', 'paid', 'paid'], 'done')
+        : look === 'pay-sol-over' || look === 'pay-stark-over'
+          ? thereOver(['paid', 'paid', 'paid', 'paid'], 'done', look === 'pay-stark-over')
+        : look === 'pay-stark-run'
+          ? thereOver(['paying', 'paying', 'waiting', 'paying'], 'running', true)
+        : look === 'pay-stark-links'
+          ? thereOver(['paid', 'paid', 'waiting', 'paid'], 'running', true)
         : look === 'pay-over'
           ? payday(PEOPLE, ['paid', 'paid', 'paid', 'paid'], 'done')
           : look === 'pay-ask' || look === 'pay-yes' || look === 'pay-no'
@@ -73,8 +84,8 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
   const [approval, setApproval] = useState<ApprovalState | null>(() =>
     look === 'pay-ask' ? { k: 'waiting', since: Date.now() } : look === 'pay-yes' ? { k: 'approved', by: '@ada', until: Date.now() + 3 * 24 * 60 * 60_000 } : look === 'pay-no' ? { k: 'ask', why: 'Sent back by @ada: Robin’s pay looks too high', back: true } : null,
   );
-  const [now, setNow] = useState<PayrollApi['now']>(look === 'pay-run' ? { row: 'b', stage: 'proof' } : look === 'pay-sol-run' ? { row: 'a', rows: ['a', 'b', 'd'], stage: 'sending' } : null);
-  const [running, setRunning] = useState(look === 'pay-run' || look === 'pay-sol-run');
+  const [now, setNow] = useState<PayrollApi['now']>(look === 'pay-run' ? { row: 'b', stage: 'proof' } : look === 'pay-sol-run' || look === 'pay-stark-run' ? { row: 'a', rows: ['a', 'b', 'd'], stage: 'sending' } : look === 'pay-stark-links' ? { row: 'c', rows: ['c'], stage: 'link' } : null);
+  const [running, setRunning] = useState(look === 'pay-run' || look === 'pay-sol-run' || look === 'pay-stark-run' || look === 'pay-stark-links');
   const [stopping, setStopping] = useState(false);
   const [gone, setGone] = useState(look === 'pay-gone');
   const stop = useRef(false);
@@ -104,7 +115,7 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
   };
   const api: PayrollApi = {
     on: true, loading: false, gone, problem: null, team, heads: look === 'pay-empty' ? [] : [headOf(old)], current, now, running, stopping,
-    pots: look.startsWith('pay-sol') ? [{ chainId: SOLANA_ID, symbol: 'USDC', network: 'Solana', usd: 7400 }] : [],
+    pots: look.startsWith('pay-sol') ? [{ chainId: SOLANA_ID, symbol: 'USDC', network: 'Solana', usd: 7400 }] : look.startsWith('pay-stark') ? [{ chainId: STARKNET_ID, symbol: 'USDC', network: 'Starknet', usd: 6900 }] : [],
     saveTeam: async (t) => setTeam(t),
     startOver: async () => { setGone(false); setTeam(NO_TEAM); },
     books,
@@ -114,10 +125,10 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     saveCalendar: async (next) => setCalendar(next),
     saveBooks: async (next) => setBooks(next),
     cover: async (people, chainId) => {
-      const why = (chainId === SOLANA_ID ? solanaMisfit : vaultMisfit)(people);
+      const why = misfit(people, placeAt(chainId));
       return why ? { ok: false, short: 0, why } : look === 'pay-short' ? { ok: false, short: 1240 } : { ok: true };
     },
-    check: async (people) => { await wait(900); return new Map(people.map((x) => [x.id, x.to])); },
+    check: async (people, chainId) => { await wait(900); return { tags: new Map(people.map((x) => [x.id, x.to])), ...(chainId === STARKNET_ID ? { first: ['b'], fee: { one: '250000', all: 1 } } : {}) }; },
     start: async (people, _tags, chain, _symbol, covers) => {
       if (covers) setCalendar((c) => c && withPaid(c, covers));
       await wait(400);

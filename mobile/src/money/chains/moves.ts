@@ -110,11 +110,13 @@ export type ChainMoveRecord = {
   used?: 'claimed' | 'taken';
   /** A claim: of a link this account made (taking it back). */
   back?: boolean;
-  /** Solana: one payment to this many people (a payday, ../payrollSolana). `to` is the first of them. */
+  /** One payment to this many people (a payday, ../payrollChain). `to` is the first of them. */
   people?: number;
+  /** Starknet: a link that was paid together with others, in one transaction. Each has a record of its own. */
+  shared?: true;
 };
-/** The most one payment there pays. */
-const PEOPLE_MAX = 15;
+/** The most one payment pays. */
+const PEOPLE_MAX: Record<ChainKey, number> = { solana: 15, starknet: 28, stellar: 0 };
 
 const DIGITS = /^\d+$/;
 const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link', 'add']);
@@ -158,7 +160,8 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
   if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
-  if (r.people !== undefined && (r.chain !== 'solana' || r.kind !== 'out' || !Number.isInteger(r.people) || r.people < 2 || r.people > PEOPLE_MAX)) return false;
+  if (r.people !== undefined && (r.kind !== 'out' || !Number.isInteger(r.people) || r.people < 2 || r.people > PEOPLE_MAX[r.chain as ChainKey])) return false;
+  if (r.shared !== undefined && (r.shared !== true || r.kind !== 'link' || r.chain !== 'starknet')) return false;
   return true;
 }
 
@@ -190,12 +193,12 @@ export function openMoves(key: Uint8Array, id: string, text: string | null): Cha
 }
 
 /**
- * A record added: one per transaction (the newer copy wins), newest first, the
- * oldest dropped past KEEP_MOVES. A link nobody has used is never dropped: it
+ * A record added: one per transaction (the newer copy wins), or one per link where
+ * a transaction paid several, newest first, the oldest dropped past KEEP_MOVES. A link nobody has used is never dropped: it
  * may be the only copy of money still waiting in it.
  */
 export function withMove(list: readonly ChainMoveRecord[], r: ChainMoveRecord): ChainMoveRecord[] {
-  const all = [r, ...list.filter((x) => x.tx !== r.tx)].sort((a, b) => b.at - a.at);
+  const all = [r, ...list.filter((x) => x.tx !== r.tx || (x.kind === 'link' && x.to !== r.to))].sort((a, b) => b.at - a.at);
   const out: ChainMoveRecord[] = [];
   let others = 0;
   for (const x of all) if ((x.kind === 'link' && !x.used) || others++ < KEEP_MOVES) out.push(x);
@@ -207,12 +210,12 @@ export function withMove(list: readonly ChainMoveRecord[], r: ChainMoveRecord): 
  * kept under that payment from then on (so it stands in for the history's row
  * of it), with what the payment cost. A list without that link is unchanged.
  */
-export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid: { tx: string; fee: string; explorer: string | null; at: number; pending?: { blockhash: string } }): ChainMoveRecord[] {
+export function linkPaid(list: readonly ChainMoveRecord[], address: string, paid: { tx: string; fee: string; explorer: string | null; at: number; pending?: { blockhash: string }; shared?: true }): ChainMoveRecord[] {
   const r = list.find((x) => x.kind === 'link' && x.to === address);
   if (!r) return [...list];
   return withMove(
     list.filter((x) => x !== r),
-    { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at, ...(paid.pending ? { pending: paid.pending } : {}) },
+    { ...r, tx: paid.tx, fee: paid.fee, explorer: paid.explorer, at: paid.at, ...(paid.pending ? { pending: paid.pending } : {}), ...(paid.shared ? { shared: true } : {}) },
   );
 }
 
@@ -263,7 +266,8 @@ const short = shortAddress;
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
 export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net' | 'cross' | 'people'>): string {
-  if (r.people) return 'Your private account and theirs show on chain. The amounts and the token do not.';
+  if (r.people && r.chain === 'solana') return 'Your private account and theirs show on chain. The amounts and the token do not.';
+  if (r.people) return r.first ? 'The private account of everyone paid here for the first time showed on chain. The amounts did not, nor who paid.' : 'Starknet shows how many were paid. Who paid, who was paid and the amounts do not show.';
   if (r.kind === 'add') return 'Your Solana account and both amounts are public, so they can be matched. Which private balance paid is not, nor what you do with it after.';
   if (r.cross) return `Your private account, the amount and the address on ${r.cross.land} are public.`;
   const there = outChain(r.net);
@@ -290,7 +294,7 @@ export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'ba
 }
 
 /** The row a kept move has in Activity. */
-export const moveIdOf = (r: Pick<ChainMoveRecord, 'chain' | 'tx'>): string => `acct-${r.chain}-${r.tx}`;
+export const moveIdOf = (r: Pick<ChainMoveRecord, 'chain' | 'tx'> & Partial<Pick<ChainMoveRecord, 'shared' | 'to'>>): string => `acct-${r.chain}-${r.tx}${r.shared ? `-${r.to}` : ''}`;
 
 /**
  * The row for Activity. `price`: the token's dollar price now, for a move that

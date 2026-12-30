@@ -48,6 +48,7 @@ const MOVES_MONEY: ReadonlySet<ChainsRequest['op']> = new Set<ChainsRequest['op'
   'starknet.cashOut',
   'starknet.cashOutTo',
   'starknet.linkGo',
+  'starknet.teamSend',
   'stellar.pay',
   'stellar.payTeam',
   'stellar.cashOut',

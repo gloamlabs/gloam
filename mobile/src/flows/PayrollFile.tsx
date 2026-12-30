@@ -16,6 +16,8 @@ import { Tray } from '@/components/Tray';
 import { howMany, paidTo } from '@/flows/Payday';
 import { PAYROLL_MAX } from '@/money/payroll';
 import type { PayrollPerson } from '@/money/payrollBook';
+import { chainList } from '@/money/chains/assets';
+import type { Place } from '@/money/payroll';
 import { matchTeam, readPayrollFile, readPayrollText, type FileList, type ReadList } from '@/money/payrollFile';
 import { pickList } from '@/money/pickFile';
 import { usePalette } from '@/theme';
@@ -45,7 +47,9 @@ function Sample() {
   );
 }
 
-export function PayrollFilePage({ team, onSave, onBack, onClose, solana = false, pick = pickList }: { team: readonly PayrollPerson[]; onSave: (people: PayrollPerson[]) => void; onBack: () => void; onClose: () => void; /** The team can be paid from Solana, so an address there counts. */ solana?: boolean; /** Where the file comes from, for the previews. */ pick?: () => Promise<Uint8Array | null> }) {
+const NOWHERE: readonly Place[] = [];
+
+export function PayrollFilePage({ team, onSave, onBack, onClose, too = NOWHERE, pick = pickList }: { team: readonly PayrollPerson[]; onSave: (people: PayrollPerson[]) => void; onBack: () => void; onClose: () => void; /** Where else the team can be paid from, so an address there counts. */ too?: readonly Place[]; /** Where the file comes from, for the previews. */ pick?: () => Promise<Uint8Array | null> }) {
   const stack = useWindowDimensions().fontScale >= 1.3;
   const [list, setList] = useState<FileList | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -61,7 +65,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, solana = false,
     setBusy(true);
     try {
       const bytes = await pick();
-      if (bytes) show(readPayrollFile(bytes, solana));
+      if (bytes) show(readPayrollFile(bytes, too));
     } catch (e) {
       setProblem(e instanceof Error && /too big/.test(e.message) ? e.message : 'That file couldn’t be opened. If it is in iCloud or Drive, open it there once, then choose it again.');
     }
@@ -90,7 +94,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, solana = false,
               label="Paste rows"
               onText={(t) => {
                 setProblem(null);
-                show(readPayrollText(t, solana));
+                show(readPayrollText(t, too));
               }}
             />
             <Button label="Choose a file" flex={!stack} busy={busy} onPress={() => void choose()} />
@@ -100,7 +104,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, solana = false,
       <Lead title={'Everyone at once,\nfrom a spreadsheet'} sub="Excel or CSV, or the file your payroll app exports. It is read on this phone, and only you can see it." />
       <Sample />
       <T size={13} tone="soft" style={{ marginTop: 14 }}>
-        {`Paid to is an @name${solana ? ', a Gloam address or a Solana one' : ' or a Gloam address'}. Leave it empty and you get a link to send them.`}
+        {`Paid to is an @name${too.length ? `, a Gloam address or one on ${chainList(too, 'or')}` : ' or a Gloam address'}. Leave it empty and you get a link to send them.`}
       </T>
     </Tray>
   );

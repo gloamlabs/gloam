@@ -81,6 +81,7 @@ import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 import { bringIn } from './cctpIn.ts';
 import { cashOutTo, readOutInfo } from './cctpOut.ts';
 import { solanaTeam } from './solanaTeam.mjs';
+import { starknetTeam } from './starknetTeam.mjs';
 import { stellarOps } from './stellar.ts';
 import { sureOrNot } from './unsure.ts';
 
@@ -1038,7 +1039,18 @@ async function starknetClaimLinkOp(req) {
   return { state: 'empty', open: Boolean(r.open) };
 }
 
+/** A payday from a private account here (./starknetTeam.mjs). */
+const payday = starknetTeam({
+  accountOf: starknetOf,
+  assetOf: starknetAssetOf,
+  target: starknetTarget,
+  amountOf,
+  history: (id) => starknetHistoryOp({ id, fresh: true }),
+  moved: (id) => starknetHistories.delete(id),
+});
+
 function closeStarknet(req) {
+  payday.forget(req.id);
   const a = starknet.get(req.id);
   if (a) closeStarknetAccount(a);
   starknet.delete(req.id);
@@ -1084,6 +1096,7 @@ const ops = {
   'starknet.outFees': starknetOutFees,
   'starknet.cashOutTo': starknetCashOutTo,
   'starknet.delivery': starknetDelivery,
+  ...payday.ops,
   'starknet.close': closeStarknet,
   ...stellarOps,
 };

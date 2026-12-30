@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StarknetTeamBuilt, StarknetTeamLooked, StarknetTeamSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StarknetTeamBuilt, StarknetTeamLooked, StarknetTeamSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -118,6 +118,19 @@ export const chains = {
       }),
     /** One look at whether it arrived there (only while its sheet is open). */
     delivery: (tx: string) => ask<OutDelivery>({ op: 'starknet.delivery', tx }),
+    /** How each of these addresses can be paid privately: not at all, for the first time, or as before. */
+    canPay: (id: string, asset: string, owners: readonly string[]) => ask<{ reach: Record<string, StarknetPayee['state']> }>({ op: 'starknet.canPay', id, asset, owners: [...owners] }).then((r) => r.reach),
+    /** As many of these people as one proof takes, proven and not sent. Write down what it says, then teamSend. */
+    teamBuild: (id: string, asset: string, people: readonly { to: string; amount: bigint; link?: string; openedAt?: number }[], maxFee: bigint) =>
+      ask<StarknetTeamBuilt>({ op: 'starknet.teamBuild', id, asset, people: people.map((x) => ({ ...x, amount: x.amount.toString() })), maxFee: maxFee.toString() }),
+    teamSend: (id: string, batch: string) => ask<StarknetTeamSent>({ op: 'starknet.teamSend', id, batch }),
+    teamDrop: (id: string, batch: string) => ask<{ dropped: true }>({ op: 'starknet.teamDrop', id, batch }),
+    teamLook: (id: string, asset: string, b: { spends: readonly string[]; change: readonly string[]; provedAt: number; pays: readonly [string, string][]; signature?: string }) =>
+      ask<StarknetTeamLooked>({ op: 'starknet.teamLook', id, asset, spends: [...b.spends], change: [...b.change], provedAt: b.provedAt, pays: [...b.pays], ...(b.signature ? { signature: b.signature } : {}) }),
+    /** A claim link of `amount`, with nothing sent for it. Keep it, open its account, then pay it in a teamBuild. */
+    teamLink: (id: string, asset: string, amount: bigint) => ask<{ url: string; address: string }>({ op: 'starknet.teamLink', id, asset, amount: amount.toString() }),
+    /** Opens its one-time account and says since which block. Safe to ask twice. */
+    teamLinkOpen: (id: string, link: string) => ask<{ block: number }>({ op: 'starknet.teamLinkOpen', id, link }).then((r) => r.block),
     close: (id: string) => ask<{ closed: true }>({ op: 'starknet.close', id }),
   },
   /** gloam.trade's own Stellar engine (scripts/chains/stellar.ts). Every account says which network it is on. */

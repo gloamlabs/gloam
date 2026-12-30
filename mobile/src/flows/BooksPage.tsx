@@ -146,6 +146,7 @@ export function BooksPage({ payday, sealed, onBack, onClose }: { payday: Payroll
         {kind === 'list'
           ? 'Everyone’s name, where they were paid, and what they got.'
           : `${settings.detail === 'total' ? 'The total only. No names and no addresses.' : 'Everyone’s name and net pay. No addresses.'} Import it into ${kind === 'xero' ? 'Xero as a manual journal' : 'QuickBooks Online as a journal entry'}.`}
+        {payday.fees ? ` Gloam’s fee, ${dollars(Number(BigInt(payday.fees)) / 10 ** payday.decimals)}, is not in it.` : ''}
       </T>
     </Tray>
   );

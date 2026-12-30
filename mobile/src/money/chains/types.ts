@@ -44,6 +44,13 @@ export type ChainsRequest =
   | { op: 'starknet.outFees' }
   | { op: 'starknet.cashOutTo'; id: string; chainId: number; to: string; amount: string; maxFee?: string; maxSpent: string; arrives: string }
   | { op: 'starknet.delivery'; tx: string }
+  | { op: 'starknet.canPay'; id: string; asset: string; owners: string[] }
+  | { op: 'starknet.teamBuild'; id: string; asset: string; people: { to: string; amount: string; link?: string; openedAt?: number }[]; maxFee: string }
+  | { op: 'starknet.teamSend'; id: string; batch: string }
+  | { op: 'starknet.teamDrop'; id: string; batch: string }
+  | { op: 'starknet.teamLook'; id: string; asset: string; spends: string[]; change: string[]; provedAt: number; pays: [string, string][]; signature?: string }
+  | { op: 'starknet.teamLink'; id: string; asset: string; amount: string }
+  | { op: 'starknet.teamLinkOpen'; id: string; link: string }
   | { op: 'starknet.close'; id: string }
   | { op: 'stellar.open'; id: string; seed: string; network: StellarNetwork }
   | { op: 'stellar.balances'; id: string }
@@ -123,6 +130,22 @@ export type SolanaTeamBuilt = ({ state: 'built'; batch: string; nullifiers: stri
 export type SolanaTeamSent = ({ state: 'landed' | 'failed' | 'dropped' | 'pending'; signature: string } | { state: 'refused'; status: number; message: string }) & { snapshot: string | null };
 /** What became of one. `dropped`: it never landed and never can. What can't be told is an error, never one of these. */
 export type SolanaTeamLooked = ({ state: 'landed'; signature: string } | { state: 'failed' | 'dropped' | 'pending' }) & { snapshot: string | null };
+/**
+ * Part of a payday, proven and not sent. `count`: how many of the people, from the first,
+ * are in it. The rest is what tells later whether it landed. `first`: it pays someone for
+ * the first time, which shows their private account. Otherwise nothing was made: fewer at a
+ * time, a higher fee, too little money, or someone with no private account there.
+ */
+export type StarknetTeamBuilt =
+  | { state: 'built'; batch: string; count: number; spends: string[]; change: string[]; provedAt: number; pays: [string, string][]; fee: string; first: boolean }
+  | { state: 'too_big' }
+  | { state: 'fee'; fee: string }
+  | { state: 'short'; have: string; need: string }
+  | { state: 'closed'; to: string[] };
+/** Handed to Gloam's relay. `refused`: it took nothing. */
+export type StarknetTeamSent = { state: 'pending'; signature: string } | { state: 'refused'; status: number; message: string };
+/** What became of one. `unknown`: its money was spent and nothing says by what, for good. */
+export type StarknetTeamLooked = { state: 'landed'; signature: string } | { state: 'failed' | 'dropped' | 'pending' | 'unknown' };
 export type SolanaHistoryRow = {
   signature: string;
   slot: string;
