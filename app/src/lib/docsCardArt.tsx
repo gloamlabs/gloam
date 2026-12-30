@@ -744,3 +744,37 @@ export function StatusArt() {
     </svg>
   );
 }
+
+/** The phone app: a phone with a hidden balance and three payments, amounts hidden. */
+export function PhoneArt() {
+  return (
+    <div
+      style={{
+        ...col,
+        alignItems: "center",
+        width: 208,
+        height: 330,
+        padding: "14px 22px",
+        borderRadius: 40,
+        border: `1.5px solid ${C.line}`,
+        background: C.surface,
+      }}
+    >
+      <Bar w={58} h={16} color={C.raised} />
+      <div style={{ display: "flex", marginTop: 40 }}>
+        <Hidden n={4} d={15} gap={11} />
+      </div>
+      <div style={{ ...col, width: 162, marginTop: 40, gap: 20 }}>
+        {[62, 44, 54].map((w, i) => (
+          <div key={i} style={{ ...row, justifyContent: "space-between" }}>
+            <div style={{ ...row, gap: 11 }}>
+              <div style={{ display: "flex", width: 28, height: 28, borderRadius: 14, background: C.raised }} />
+              <Bar w={w} h={9} color={C.line} />
+            </div>
+            <Hidden n={3} d={6} gap={4} color={C.faint} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

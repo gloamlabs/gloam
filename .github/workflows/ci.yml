@@ -597,6 +597,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-agent-topups.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-amount-text.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-analytics-clean.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-app-testers.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-approvals.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-arc-everywhere.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-arbitrum-everywhere.mts

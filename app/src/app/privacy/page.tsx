@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Privacy Policy" };
 
 export default function PrivacyPage() {
   return (
-    <LegalLayout title="Privacy Policy" updated="December 28, 2026">
+    <LegalLayout title="Privacy Policy" updated="December 30, 2026">
       <p>
         This Privacy Policy describes what information Gloam (&ldquo;we,&rdquo;
         &ldquo;us&rdquo;) handles when you use gloam.trade, the Gloam app, the
@@ -332,16 +332,28 @@ export default function PrivacyPage() {
       )}
       <h2>9. Tester applications and contest entries</h2>
       <p>
-        If you apply at gloam.trade/testers, we keep what you send: your name,
-        Telegram and X handles, the network you want to test, your device and
-        wallet, your note, and your EVM address, which we pay tester rewards
-        to or, for volunteers, use to match you to your testing on chain. We
-        also note when you applied and whether you hold a paid or a volunteer
-        spot. We use it to let you into the private testers group, to match
-        testing to testers and to pay rewards, and for nothing else. Only the Gloam team can read it. Your IP
-        address is not kept with your application; the rate limit holds a
-        hashed copy for up to two hours. We delete applications 90 days after
-        the testers program ends, or sooner if you ask at{" "}
+        If you apply to test the phone app at gloam.trade/testers, we keep what
+        you send: your name, email, Telegram username, whether you use an
+        iPhone or an Android phone, what you would use the app for and, if you
+        give them, your phone&apos;s model, your X handle and your note. We
+        also note when you applied. We use it to choose testers, to send your
+        invite and to talk to you about testing, and for nothing else: your
+        email is not added to the Gloam updates list. If your invite is sent
+        through Apple or Google, they receive your email to deliver it.
+        Otherwise only the Gloam team can read your application.
+      </p>
+      <p>
+        If you applied to the earlier testnet round, we hold what you sent
+        then: your name, Telegram and X handles, the network you wanted to
+        test, your device and wallet, your note, and your EVM address, which we
+        pay tester rewards to or, for volunteers, use to match you to your
+        testing on chain. We also note when you applied and whether you hold a
+        paid or a volunteer spot. Only the Gloam team can read it.
+      </p>
+      <p>
+        Your IP address is not kept with either application; the rate limit
+        holds a hashed copy for up to two hours. We delete applications 90 days
+        after the testers program ends, or sooner if you ask at{" "}
         <a href="mailto:hello@gloam.trade">hello@gloam.trade</a>.
       </p>
       <p>

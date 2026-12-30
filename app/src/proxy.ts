@@ -57,6 +57,6 @@ export const config = {
     "/app/payroll/approve",
     "/partners/dashboard",
     "/c", "/claim", "/r", "/verify",
-    "/admin", "/testers", "/unsubscribe", "/updates", "/updates/:id", "/vote", "/vote/:id", "/xray/:address",
+    "/admin", "/unsubscribe", "/updates", "/updates/:id", "/vote", "/vote/:id", "/xray/:address",
   ],
 };
