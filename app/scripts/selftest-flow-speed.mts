@@ -73,7 +73,7 @@ test("every receipt wait in the flows uses it", () => {
   // money brought in through Relay: the wallet's approval and deposit
   assert.match(src("lib/relayWalletPay.ts"), /waitForTransactionReceipt\(config, \{ hash, chainId: chainId as GloamChainId, pollingInterval: receiptPollMs\(chainId\) \}\)/);
   const bridge = src("components/app/BridgeIn.tsx");
-  assert.equal((bridge.match(/waitForTransactionReceipt\(config, \{[^}]*pollingInterval: receiptPollMs\(chainId\) \}\)/g) ?? []).length, 2);
+  assert.equal((bridge.match(/waitForTransactionReceipt\(config, \{[^}]*pollingInterval: receiptPollMs\(chainId\) \}\)/g) ?? []).length, 3, "the add after a landing, the approval, and the reset before one (USDT on Ethereum)");
   assert.doesNotMatch(bridge, /waitForTransactionReceipt\(config, \{ hash(: sent)?, chainId \}\)/);
   // the timeout is the caller's, as before: only how soon a receipt is seen changed
   assert.match(relay, /timeoutMs = 120_000/);

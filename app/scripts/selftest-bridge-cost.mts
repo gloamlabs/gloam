@@ -286,7 +286,7 @@ test("the tighter slippage goes on the same-chain swap only, and the refusals st
 
 test("the review says it all before the button, and the old line is gone", () => {
   assert.ok(view.indexOf("swapWalletNote(q)") > 0);
-  assert.ok(view.indexOf("swapWalletNote(q)") < view.indexOf('"Waiting for your wallet…" : confirm'), "the note comes first");
+  assert.ok(view.indexOf("swapWalletNote(q)") < view.indexOf('"Waiting for your wallet…") : confirm'), "the note comes first");
   assert.doesNotMatch(view, /few cents of price buffer/);
   assert.match(view, /\["Back to your wallet", back\]/);
 });

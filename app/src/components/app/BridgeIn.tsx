@@ -52,7 +52,7 @@ import { connectSolana, paySolana, preferredSolanaWallet, readSolanaBalance, rec
 import { track } from "@/lib/track";
 import type { TrackEvent } from "@/lib/trackEvents";
 import { failedBeforeSend, solanaDeclined, solanaSurelyNotSent, surelyNotSent, walletDeclined, walletErrorText } from "@/lib/walletErrors";
-import { approvalIn, approvedTooLittle, fittedApproval, payRelayTxs, wagmiPayActions } from "@/lib/relayWalletPay";
+import { approvalIn, approvedTooLittle, clearedApproval, fittedApproval, needsApprovalReset, payRelayTxs, wagmiPayActions, walletPaysAcrossChains } from "@/lib/relayWalletPay";
 import { SealedField } from "@/components/ui/SealedField";
 import { Select } from "@/components/ui/Select";
 import { useModalFocus } from "@/hooks/useModalFocus";
@@ -64,7 +64,8 @@ import { keepStorage } from "@/lib/backupGate";
 import { SuccessReceipt } from "./SuccessModal";
 import { displayAmount, displayAmountNumber, displayAmountText, typedAmount } from "@/lib/amountShort";
 import { amountChars } from "@/lib/amountText";
-import { SIGN_IN_WORDS } from "@/lib/embeddedWallet";
+import { TEMPO_FEE_CHAIN_IDS } from "@/lib/embeddedGas";
+import { EMBEDDED_CONNECTOR_ID, SIGN_IN_WORDS } from "@/lib/embeddedWallet";
 import { logoImg } from "@/lib/logoImage";
 
 const noopSubscribe = () => () => {};
@@ -326,7 +327,7 @@ function BridgeSheet({
 
   // Straight into the private balance when the person's own wallet pays: a
   // Solana wallet in this browser, the connected EVM wallet on another chain
-  // (a browser or WalletConnect wallet, which can switch chains), or the swap
+  // (a browser, WalletConnect or Gloam wallet, which can switch chains), or the swap
   // here. Off, it is the deposit address (an exchange) or the plain swap.
   const config = useConfig();
   const { connector } = useAccount();
@@ -374,7 +375,9 @@ function BridgeSheet({
       setSolConnectError(solanaDeclined(msg) ? `${w.name} didn't connect.` : `Couldn't connect ${w.name}. Open it, unlock it and try again, or pick another wallet.`);
     }
   }
-  const switchable = connector?.type === "injected" || connector?.type === "walletConnect";
+  const switchable = walletPaysAcrossChains(connector?.type);
+  // A Gloam wallet signs by itself: nothing opens, so nothing asks for a confirm.
+  const ownWallet = connector?.id === EMBEDDED_CONNECTOR_ID;
   const canPrivate =
     !demo &&
     !network.chain.testnet &&
@@ -474,6 +477,18 @@ function BridgeSheet({
     switchable &&
     isAddress(recipient) &&
     config.chains.some((c) => c.id === chain.id);
+  // A Gloam wallet pays the network fee in the chain's own coin, and Gloam covers only a
+  // deposit into a vault. With none of it there, say so before the price, not after.
+  const feeChain = config.chains.find((c) => c.id === chain.id);
+  const paysFeeHere =
+    open && ownWallet && (walletPays || privately) && !swapping && !nativeToken && chain.kind === "evm" && Boolean(feeChain) && !TEMPO_FEE_CHAIN_IDS.has(chain.id);
+  const feeCoinRead = useBalance({
+    address: recipient as Address,
+    chainId: chain.id as GloamChainId,
+    query: { enabled: paysFeeHere && isAddress(recipient), retry: 1, refetchInterval: 15_000 },
+  });
+  const noFeeCoin =
+    paysFeeHere && feeChain && feeCoinRead.data?.value === BigInt(0) ? { chain: chain.name, coin: feeChain.nativeCurrency.symbol } : null;
   const [wallet, setWallet] = useState<WalletStage>({ kind: "idle" });
   const send = useAppSendTransaction();
   const receipt = useAppTxReceipt({ hash: send.data, chainId: (swap?.id ?? network.chainId) as GloamChainId });
@@ -1038,22 +1053,36 @@ function BridgeSheet({
         const tokenDecimals = approvedDecimals(quote.send.chainId, tx.to as Address, quote.send.symbol);
         const allowanceNow = (spender: Address) =>
           readContract(config, { address: tx.to as Address, abi: erc20Abi, functionName: "allowance", args: [getAccount(config).address as Address, spender], chainId }).catch(() => null);
+        const before = approval ? await allowanceNow(approval.spender) : null;
         // Already approved enough (an earlier try, or the rounded-up approve): no prompt for it.
-        if (approval && ((await allowanceNow(approval.spender)) ?? -1n) >= approval.amount) {
+        if (approval && (before ?? -1n) >= approval.amount) {
           approved = true;
           continue;
         }
-        setPriv({
-          ...r,
-          quote,
-          at,
-          signing: true,
-          error: null,
-          progress: txs.length > 1 ? (last ? "Now confirm the payment in your wallet…" : "Approve in your wallet first (1 of 2)…") : null,
-        });
+        const line = (progress: string | null) => setPriv({ ...r, quote, at, signing: true, error: null, progress });
+        const stepLine =
+          txs.length < 2
+            ? null
+            : ownWallet
+              ? last
+                ? "Sending it (2 of 2)…"
+                : `Approving ${quote.send.symbol} (1 of 2)…`
+              : last
+                ? "Now confirm the payment in your wallet…"
+                : "Approve in your wallet first (1 of 2)…";
+        line(stepLine);
         if (getAccount(config).chainId !== tx.chainId) {
           if (tx.chainId !== network.chainId) switchedAway.current = true;
           await switchChain(config, { chainId });
+        }
+        // USDT on Ethereum: an old approval goes to 0 before a new one (lib/relayWalletPay).
+        if (approval && needsApprovalReset(tx.chainId, tx.to, before, approval.amount)) {
+          line(ownWallet ? `Clearing an old ${quote.send.symbol} approval…` : `Clear an old ${quote.send.symbol} approval in your wallet first…`);
+          const cleared = await sendTransaction(config, { to: tx.to as Address, data: clearedApproval(tx.data as Hex), value: BigInt(0), chainId });
+          const rec = await waitForTransactionReceipt(config, { hash: cleared, chainId, pollingInterval: receiptPollMs(chainId) });
+          if (rec.status !== "success") throw new Error("Clearing the old approval didn't go through.");
+          await new Promise((res) => window.setTimeout(res, 4000));
+          line(stepLine);
         }
         paying = last;
         // Rounded up only for a token known by its address (its decimals are sure).
@@ -1167,7 +1196,8 @@ function BridgeSheet({
       (progress) => setWallet({ kind: "review", quote, at, signing: true, error: null, progress }),
       (chainId) => {
         if (chainId !== network.chainId) switchedAway.current = true;
-      }
+      },
+      ownWallet
     );
     if (!paid.sent) {
       setWallet({ kind: "review", quote, at, signing: false, progress: null, error: paid.error });
@@ -1299,6 +1329,7 @@ function BridgeSheet({
           privateMin,
           short,
           refund: refundOk ? null : { name: refundName, typed: refundTo.trim().length > 0 },
+          noFeeCoin,
         })
       : null;
   // Under what you get, privately: about what it costs in the coin you pay, and Max.
@@ -1330,7 +1361,7 @@ function BridgeSheet({
   const privatePanel = (priv.kind !== "idle" && priv.kind !== "working") || wallet.kind === "review" || wallet.kind === "sent";
   // From the wallet, more than it holds there can't be signed. A deposit address
   // (an exchange) is still offered below.
-  const walletOk = amountOk && refundOk && !(walletPays && overSource);
+  const walletOk = amountOk && refundOk && !(walletPays && overSource) && !noFeeCoin;
 
   return createPortal(
     <div
@@ -1728,7 +1759,7 @@ function BridgeSheet({
 
             <button
               type="submit"
-              disabled={!(walletPays ? walletOk : amountOk && refundOk) || stage.kind === "loading" || working !== null}
+              disabled={!(walletPays ? walletOk : amountOk && refundOk && !noFeeCoin) || stage.kind === "loading" || working !== null}
               className="btn btn-ink btn-lg btn-block"
             >
               {working ??
@@ -1775,6 +1806,7 @@ function BridgeSheet({
         {!picking && priv.kind === "review" && (
           <PrivateReview
             review={priv}
+            own={ownWallet}
             onConfirm={() => void confirmPrivate()}
             backup={
               backupAsk && backupGate.route ? (
@@ -1824,6 +1856,7 @@ function BridgeSheet({
         {!picking && wallet.kind === "review" && (
           <WalletReview
             review={wallet}
+            own={ownWallet}
             onConfirm={() => void confirmWallet()}
             onReset={() => {
               reset();
@@ -2061,12 +2094,21 @@ function txLink(chainId: number, hash: string): string | null {
 }
 
 /** The bridge from the connected wallet, before it signs: what lands, the fees, when. */
+/** What a Gloam wallet pays the network fee with: a stablecoin on Tempo, the chain's own coin anywhere else. */
+function ownFeeText(chainId: number): string {
+  const coin = TEMPO_FEE_CHAIN_IDS.has(chainId) ? null : originChain(chainId)?.nativeCurrency.symbol;
+  return coin ? `Paid in ${coin}` : "Paid from this wallet";
+}
+
 function WalletReview({
   review,
+  own,
   onConfirm,
   onReset,
 }: {
   review: Extract<WalletStage, { kind: "review" }>;
+  /** A Gloam wallet: it signs by itself, so nothing says to confirm somewhere else. */
+  own: boolean;
   onConfirm: () => void;
   onReset: () => void;
 }) {
@@ -2114,7 +2156,7 @@ function WalletReview({
         ))}
         <div className="flex min-h-11 items-center justify-between gap-3">
           <dt className="text-mute">Network fee</dt>
-          <dd className="text-right text-foreground">Shown in your wallet</dd>
+          <dd className="text-right text-foreground">{own ? ownFeeText(q.send.chainId) : "Shown in your wallet"}</dd>
         </div>
         <div className="flex min-h-11 items-center justify-between gap-3">
           <dt className="text-mute">Arrives</dt>
@@ -2140,7 +2182,13 @@ function WalletReview({
       )}
 
       <button type="button" onClick={onConfirm} disabled={review.signing} className="btn btn-ink btn-lg btn-block mt-4">
-        {review.signing ? "Waiting for your wallet…" : "Confirm in your wallet"}
+        {own
+          ? review.signing
+            ? "Sending…"
+            : `Bridge ${typedAmount(q.send.amount)} ${q.send.symbol}`
+          : review.signing
+            ? "Waiting for your wallet…"
+            : "Confirm in your wallet"}
       </button>
       {!review.signing && (
         <button type="button" onClick={onReset} className="btn btn-ghost btn-sm mt-3">
@@ -2149,7 +2197,7 @@ function WalletReview({
       )}
       <p className="mt-3 text-[12px] leading-relaxed text-mute">
         It lands in this same wallet on {q.receive.chain}. If the bridge can&apos;t finish, it comes back to this wallet on {q.send.chain}.
-        {steps > 1 && " Your wallet asks twice: once to approve, once to bridge."}
+        {steps > 1 && !own && " Your wallet asks twice: once to approve, once to bridge."}
       </p>
     </div>
   );
@@ -2197,9 +2245,12 @@ function PrivateReview({
   review,
   onConfirm,
   backup,
+  own,
   onReset,
 }: {
   review: Extract<PrivateStage, { kind: "review" }>;
+  /** A Gloam wallet pays: it signs by itself, so nothing says to confirm somewhere else. */
+  own: boolean;
   onConfirm: () => void;
   /** The backup step, shown in place of the confirm button until it is done or skipped. */
   backup: React.ReactNode;
@@ -2215,7 +2266,9 @@ function PrivateReview({
       ? "Approve and pay"
       : q.sameChain
         ? "Swap and add privately"
-        : "Confirm in your wallet";
+        : own
+          ? "Pay and add privately"
+          : "Confirm in your wallet";
   const back = leftoverLabel(q);
   const rows: [string, React.ReactNode][] = [
     [
@@ -2231,7 +2284,7 @@ function PrivateReview({
     ...(q.gasUsd !== null && q.gasUsd >= 0.01
       ? ([["Network fee", `about $${fmtMoney(q.gasUsd)} on ${q.send.chain}`]] as [string, React.ReactNode][])
       : q.evmTxs
-        ? ([["Network fee", `Shown in your wallet, on ${q.send.chain}`]] as [string, React.ReactNode][])
+        ? ([["Network fee", own ? ownFeeText(q.send.chainId) : `Shown in your wallet, on ${q.send.chain}`]] as [string, React.ReactNode][])
         : []),
     ...(back ? ([["Back to your wallet", back]] as [string, React.ReactNode][]) : []),
     ["Arrives", arrivesText(q)],
@@ -2282,7 +2335,7 @@ function PrivateReview({
         <div className="mt-4">{backup}</div>
       ) : (
         <button type="button" onClick={onConfirm} disabled={review.signing} className="btn btn-ink btn-lg btn-block mt-4">
-          {review.signing ? "Waiting for your wallet…" : confirm}
+          {review.signing ? (own && !review.wallet ? "Sending…" : "Waiting for your wallet…") : confirm}
         </button>
       )}
       {!review.signing && (
@@ -2294,7 +2347,7 @@ function PrivateReview({
         {q.sameChain
           ? "One transaction swaps it and adds it to your private balance."
           : `It goes into your private balance as it arrives. If that can't happen, it lands in your wallet on ${q.receive.chain} instead, and you add it privately from there.`}
-        {steps > 1 && " Your wallet asks twice: once to approve, once to pay."}
+        {steps > 1 && !own && " Your wallet asks twice: once to approve, once to pay."}
       </p>
     </div>
   );

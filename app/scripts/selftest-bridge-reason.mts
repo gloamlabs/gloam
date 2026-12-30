@@ -55,6 +55,16 @@ const publicly = (amount: string, extra: Partial<Form> = {}): Form => ({
   ...extra,
 });
 
+test("a Gloam wallet with none of the paying chain's coin: says which coin and where, after the amount and balance", () => {
+  const noFeeCoin = { chain: "Ethereum", coin: "ETH" };
+  const says = "Your wallet has no ETH on Ethereum for the network fee. Send it a little ETH first.";
+  assert.equal(bridgeFormReason(publicly("75.03013", { symbol: "USDT", noFeeCoin })), says);
+  assert.equal(bridgeFormReason(privately("75", { noFeeCoin })), says);
+  assert.equal(bridgeFormReason(publicly("", { noFeeCoin })), null);
+  assert.match(bridgeFormReason(publicly("0.5", { noFeeCoin }))!, /^At least/);
+  assert.equal(bridgeFormReason(publicly("75", { noFeeCoin: null })), null);
+});
+
 test("the founder's case: 0.01 USDT privately is under the minimum, and says so", () => {
   assert.equal(bridgeAmountOk({ amount: "0.01", privately: true, stable: false, privateMin: 1, overBalance: false }), false);
   assert.equal(bridgeFormReason(privately("0.01")), "At least 1.00 USDT.");
@@ -187,7 +197,7 @@ test("the reason is drawn under the amount, from the same checks as the button",
   // the estimate in the coin, with Max beside it
   assert.match(view, /`About \$\{payAmountText\(coinCost, token\.decimals, false\)\} \$\{token\.symbol\}`/);
   // what the button checks didn't change
-  assert.match(view, /disabled=\{!\(walletPays \? walletOk : amountOk && refundOk\) \|\| stage\.kind === "loading" \|\| working !== null\}/);
+  assert.match(view, /disabled=\{!\(walletPays \? walletOk : amountOk && refundOk && !noFeeCoin\) \|\| stage\.kind === "loading" \|\| working !== null\}/);
 });
 
 test("no em dashes in the new copy", () => {

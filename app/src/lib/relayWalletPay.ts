@@ -18,6 +18,7 @@ import { receiptPollMs } from "./receiptPoll";
 import type { Config } from "wagmi";
 import { getAccount, getTransactionReceipt, readContract, sendTransaction, switchChain, waitForTransactionReceipt } from "wagmi/actions";
 import type { GloamChainId } from "./networks";
+import { ETHEREUM_MAINNET_TOKENS, approvalSteps } from "./tokens";
 import { failedBeforeSend, surelyNotSent, walletDeclined, walletErrorText } from "./walletErrors";
 
 /** One transaction of a Relay order, as the quote routes hand it over (lib/bridge walletBridgeTxs). */
@@ -76,6 +77,23 @@ export function approvalIn(data: string): { spender: Address; amount: bigint } |
   return { spender: `0x${data.slice(34, 74)}` as Address, amount: BigInt(`0x${data.slice(74, 138)}`) };
 }
 
+/**
+ * USDT on Ethereum refuses to change one non-zero allowance into another, and
+ * the rounded-up approve below leaves a little approved after every bridge. So
+ * its next approve needs the old one set to 0 first. Only for an allowance
+ * actually read; the same rule as adding privately (lib/tokens approvalSteps).
+ */
+export function needsApprovalReset(chainId: number, token: string, allowance: bigint | null, needed: bigint): boolean {
+  if (chainId !== 1 || allowance === null) return false;
+  const listed = ETHEREUM_MAINNET_TOKENS.find((t) => t.address.toLowerCase() === token.toLowerCase());
+  return Boolean(listed) && approvalSteps(listed!, allowance, needed).length > 1;
+}
+
+/** The same approve call with its amount set to 0. */
+export function clearedApproval(data: Hex): Hex {
+  return `${data.slice(0, 74)}${"0".repeat(64)}` as Hex;
+}
+
 /** Dollar and euro stablecoins: a whole token more approved is cents, never a real exposure. */
 const STABLE = /usd|eur|dai/i;
 
@@ -101,17 +119,26 @@ export function approvedTooLittle(allowed: bigint, needed: bigint, decimals: num
   return `Your wallet approved ${displayAmount(allowed, decimals)} ${symbol}, and this payment needs ${displayAmount(needed, decimals)}. Try again and keep the amount your wallet fills in.`;
 }
 
+/** The line shown while a step is signed: what to do in the wallet, or what a Gloam wallet is doing. */
+export function payProgress(p: { steps: number; last: boolean; own: boolean; symbol: string }): string | null {
+  if (p.steps < 2) return null;
+  if (p.own) return p.last ? "Sending it (2 of 2)…" : `Approving ${p.symbol} (1 of 2)…`;
+  return p.last ? "Now confirm the bridge in your wallet…" : "Approve in your wallet first (1 of 2)…";
+}
+
 /**
  * Signs `txs` in order on their chain. `onProgress` gets the line to show while
  * the wallet is open (null: nothing to add), `onSwitch` the chain the wallet is
- * about to move to.
+ * about to move to. A Gloam wallet signs by itself, with nothing to open or
+ * confirm: `own` words the lines for it.
  */
 export async function payRelayTxs(
   txs: readonly RelayTx[],
   send: { amount: string; symbol: string; chain: string; decimals: number },
   act: PayActions,
   onProgress: (text: string | null) => void,
-  onSwitch?: (chainId: number) => void
+  onSwitch?: (chainId: number) => void,
+  own = false
 ): Promise<PayResult> {
   if (!txs.length) return { sent: false, error: "The bridge couldn't make a route right now. Try again." };
   let approved = false;
@@ -123,15 +150,23 @@ export async function payRelayTxs(
       const last = i === txs.length - 1;
       const approval = last ? null : approvalIn(tx.data);
       const owner = act.account();
+      const before = approval && owner ? await act.allowance(tx.to as Address, owner, approval.spender, tx.chainId).catch(() => null) : null;
       // Already approved enough (an earlier try, or the rounded-up approve): no prompt for it.
-      if (approval && owner && ((await act.allowance(tx.to as Address, owner, approval.spender, tx.chainId).catch(() => null)) ?? -1n) >= approval.amount) {
+      if (approval && (before ?? -1n) >= approval.amount) {
         approved = true;
         continue;
       }
-      onProgress(txs.length > 1 ? (last ? "Now confirm the bridge in your wallet…" : "Approve in your wallet first (1 of 2)…") : null);
+      onProgress(payProgress({ steps: txs.length, last, own, symbol: send.symbol }));
       if (act.chainId() !== tx.chainId) {
         onSwitch?.(tx.chainId);
         await act.switchChain(tx.chainId);
+      }
+      if (approval && needsApprovalReset(tx.chainId, tx.to, before, approval.amount)) {
+        onProgress(own ? `Clearing an old ${send.symbol} approval…` : `Clear an old ${send.symbol} approval in your wallet first…`);
+        const cleared = await act.send({ to: tx.to as Address, data: clearedApproval(tx.data as Hex), value: 0n, chainId: tx.chainId });
+        if ((await act.receipt(cleared, tx.chainId)).status !== "success") throw new Error("Clearing the old approval didn't go through.");
+        await act.wait(4000);
+        onProgress(payProgress({ steps: txs.length, last, own, symbol: send.symbol }));
       }
       paying = last;
       const data = approval ? fittedApproval(tx.data as Hex, send.decimals, send.symbol) : (tx.data as Hex);
