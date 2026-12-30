@@ -56,7 +56,7 @@ await ok('after that the page answers as before', async () => {
 await ok('every request is sorted: it moves money, or it is one of these', async () => {
   const types = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/money/chains/types.ts'), 'utf8');
   const ops = [...types.matchAll(/\{ op: '([\w.]+)'/g)].map((m) => m[1]!);
-  const harmless = ['ping', 'open', 'balances', 'at', 'waiting', 'history', 'status', 'close', 'relay', 'payee', 'readLink', 'unlockLink', 'claimLink', 'linkStart', 'linkStop', 'outFees', 'delivery', /* one use of Circle's message: a second try is told it arrived */ 'receive', 'destination', 'request', 'readRequest'];
+  const harmless = ['ping', 'open', 'balances', 'at', 'waiting', 'history', 'status', 'close', 'relay', 'payee', 'readLink', 'unlockLink', 'claimLink', 'linkStart', 'linkStop', 'outFees', 'delivery', /* one use of Circle's message: a second try is told it arrived */ 'receive', 'destination', 'request', 'readRequest', 'canPay', /* signed and kept in the page: nothing goes out */ 'teamBuild', 'teamDrop', 'teamLook'];
   const money: string[] = [];
   for (const op of ops) {
     attach(() => {});
@@ -65,7 +65,7 @@ await ok('every request is sorted: it moves money, or it is one of these', async
     if (/may still go through/i.test(await p)) money.push(op);
     else assert.ok(harmless.includes(op.split('.').at(-1)!), `${op} is on neither list`);
   }
-  assert.deepEqual(money.sort(), ['solana.cashOut', 'solana.linkGo', 'solana.pay', 'solana.putBack', 'starknet.add', 'starknet.cashOut', 'starknet.cashOutTo', 'starknet.linkGo', 'starknet.pay', 'stellar.accept', 'stellar.cashOut', 'stellar.linkGo', 'stellar.pay', 'stellar.payTeam']);
+  assert.deepEqual(money.sort(), ['solana.cashOut', 'solana.linkGo', 'solana.pay', 'solana.putBack', 'solana.teamSend', 'starknet.add', 'starknet.cashOut', 'starknet.cashOutTo', 'starknet.linkGo', 'starknet.pay', 'stellar.accept', 'stellar.cashOut', 'stellar.linkGo', 'stellar.pay', 'stellar.payTeam']);
 });
 
 console.log(`\n${n} passed`);

@@ -366,7 +366,8 @@ async function endPayday(address: string): Promise<void> {
   const book = createPayrollBook(address, payrollKeyStore(address), asyncStorage());
   try {
     const p = await book.current();
-    if (p) await book.put(endedUnsure(p));
+    // One from Solana doesn't go by the journal that was lost: it carries on.
+    if (p && !p.account) await book.put(endedUnsure(p));
   } catch (e) {
     if (!(e instanceof PayrollGone)) throw e;
   }

@@ -46,6 +46,7 @@ const pureX25519 = {
  * two SDK entry points for receipt pacing. Keep resolving their imports
  * from the phone's pinned SDK package.
  */
+const SOLANA_STEPS = ['relayer', 'relaySend', 'land', 'reloadWallet', 'withPriorityFee', 'computeUnitsOf'];
 let relayedExported = false;
 const relayedSend = {
   name: 'sdk-relayed-send',
@@ -53,8 +54,11 @@ const relayedSend = {
     b.onLoad({ filter: /@gloamtrade[\\/]sdk[\\/]dist[\\/]solana\.js$/ }, () => {
       const src = readFileSync(join(root, '../packages/sdk/src/solana.ts'), 'utf8');
       if (!src.includes('async function relayed(')) throw new Error('vendor-chains: @gloamtrade/sdk changed its relayed send; check the Solana claim links');
+      // The same send in its steps, for a payday: written down on the phone between the signature and the relay (scripts/chains/solanaTeam.mjs).
+      const gone = SOLANA_STEPS.filter((f) => !new RegExp(`^(async )?function ${f}\\(`, 'm').test(src));
+      if (gone.length || !src.includes('const encodeTx =')) throw new Error(`vendor-chains: @gloamtrade/sdk changed its Solana steps (${gone.join(', ') || 'encodeTx'}); check the paydays from Solana`);
       relayedExported = true;
-      return { contents: `${src}\nexport { relayed as solanaRelayedSend };\n`, loader: 'ts' };
+      return { contents: `${src}\nexport { relayed as solanaRelayedSend };\nexport const solanaPaySteps = { ${[...SOLANA_STEPS, 'encodeTx'].join(', ')} };\n`, loader: 'ts' };
     });
   },
 };

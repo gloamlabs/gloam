@@ -13,20 +13,21 @@ import { avatars } from '@/data/avatars';
 import { MONEY_LIVE } from '@/data/flags';
 import { networkNamed } from '@/data/networks';
 import { dayLabel } from '@/data/time';
-import { howMany, PaydayPage, PaydayReview, paidTo } from '@/flows/Payday';
+import { howMany, PaydayPage, PaydayReview, paidTo, solanaShows } from '@/flows/Payday';
 import { PayrollApprovers } from '@/flows/PayrollApprovers';
 import { PaydayDays } from '@/flows/PaydayDays';
 import { PayrollFilePage } from '@/flows/PayrollFile';
 import { PayrollPersonPage } from '@/flows/PayrollPerson';
 import { ApproveEntry, PayrollApprove } from '@/flows/PayrollRun';
-import { MONEY_NETWORKS } from '@/money/config';
+import { SOLANA_ID } from '@/money/chains/assets';
 import { useMoney } from '@/money/MoneyProvider';
 import { PAYROLL_MAX } from '@/money/payroll';
 import { approverLabel } from '@/money/payrollApproval';
 import { cadenceShort, dueWords } from '@/money/paydayCalendar';
 import { finished, type Payroll, type PayrollPerson, type Team } from '@/money/payrollBook';
+import { solanaMisfit, vaultMisfit } from '@/money/payrollSolana';
 import { tokenLogo } from '@/money/tokenLogo';
-import { payFrom, usePayroll, type Cover } from '@/payroll';
+import { payFrom, payNetwork, usePayroll, type Cover } from '@/payroll';
 import { usePalette } from '@/theme';
 
 /** A made-up team, said to be one on the page. The faces are the app's own drawings. */
@@ -57,13 +58,15 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
   const [theirs, setTheirs] = useState<string | null>(null);
   const { team, heads, current } = api;
 
-  // Dollars that can pay: what was picked before, else where the most is.
-  const pots = holdings.filter((h) => h.vault === 'new' && payFrom(h.chainId, h.symbol)).sort((a, b) => b.usd - a.usd);
-  const picked = team.chainId && team.symbol && payFrom(team.chainId, team.symbol) ? { chainId: team.chainId, symbol: team.symbol } : pots[0] ? { chainId: pots[0].chainId, symbol: pots[0].symbol } : null;
-  const from = picked ? { ...picked, network: MONEY_NETWORKS.find((n) => n.chainId === picked.chainId)!.name } : null;
+  // Dollars that can pay: what was picked before, else where the most is that everyone can be paid from.
+  const pots = [...holdings.filter((h) => h.vault === 'new' && payFrom(h.chainId, h.symbol)), ...api.pots].sort((a, b) => b.usd - a.usd);
+  const best = pots.find((h) => !(h.chainId === SOLANA_ID ? solanaMisfit : vaultMisfit)(team.people)) ?? pots[0];
+  const picked = team.chainId && team.symbol && payFrom(team.chainId, team.symbol) ? { chainId: team.chainId, symbol: team.symbol } : best ? { chainId: best.chainId, symbol: best.symbol } : null;
+  const from = picked ? { ...picked, network: payNetwork(picked.chainId)! } : null;
+  const solana = team.chainId === SOLANA_ID ? 'only' : api.pots.length ? 'too' : undefined;
   const total = team.people.reduce((s, x) => s + Number(x.amount), 0);
 
-  const key = JSON.stringify([from?.chainId, from?.symbol, readAt, team.people.map((x) => [x.id, x.amount, Boolean(x.to)])]);
+  const key = JSON.stringify([from?.chainId, from?.symbol, readAt, api.pots, api.approvers.now.length, team.people.map((x) => [x.id, x.amount, x.to])]);
   const asked = useRef({ cover: api.cover, people: team.people, from });
   useEffect(() => {
     asked.current = { cover: api.cover, people: team.people, from };
@@ -151,6 +154,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
         key={editing?.id ?? 'new'}
         person={editing}
         taken={others.map((x) => x.to).filter(Boolean)}
+        solana={solana}
         onClose={() => setStep('home')}
         onBack={() => setStep('home')}
         onRemove={editing ? () => void save({ ...team, people: others }) : undefined}
@@ -159,7 +163,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
     );
   }
 
-  if (step === 'file') return <PayrollFilePage team={team.people} onSave={(people) => void save({ ...team, people })} onBack={() => setStep('home')} onClose={onClose} />;
+  if (step === 'file') return <PayrollFilePage team={team.people} solana={solana !== undefined} onSave={(people) => void save({ ...team, people })} onBack={() => setStep('home')} onClose={onClose} />;
 
   if (step === 'from') {
     return (
@@ -230,7 +234,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
     );
   }
 
-  const short = covered && !covered.ok ? (covered.short > 0 ? `You are ${dollars(covered.short)} short on ${from?.network}.` : 'name' in covered ? `Your ${from?.symbol} is in too many small pieces to pay ${covered.name} in one go.` : null) : null;
+  const short = covered && !covered.ok ? (covered.short > 0 ? `You are ${dollars(covered.short)} short on ${from?.network}.` : 'name' in covered ? `Your ${from?.symbol} is in too many small pieces to pay ${covered.name} in one go.` : 'why' in covered && typeof covered.why === 'string' ? covered.why : null) : null;
   const before = heads.filter((h) => finished(h.status) && h.people > 0).slice(0, 12);
   const needs = !from || (covered && !covered.ok && covered.short > 0);
   return (
@@ -254,6 +258,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
         team={team.people.map((x) => ({ id: x.id, name: x.name, job: paidTo(x.to), pay: Number(x.amount) }))}
         total={total}
         sealed={sealed}
+        others={from ? solanaShows(from.chainId, (x) => team.people.find((o) => o.id === x.id)?.to.trim()) : undefined}
         onPress={(x) => {
           setEditing(team.people.find((o) => o.id === x.id) ?? null);
           setStep('person');

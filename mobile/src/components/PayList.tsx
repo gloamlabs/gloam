@@ -19,6 +19,8 @@ const ROW = 64;
 const GLASS_ROWS = 10;
 /** A longer list opens on its first ten, so what is under it stays in reach. */
 const FOLD = 12;
+/** The glass over the amounts alone, where who is paid can be seen. */
+const AMOUNTS = 124;
 const VIEWS = [
   { value: 'you', label: 'You see' },
   { value: 'others', label: 'Others see' },
@@ -74,6 +76,7 @@ export function PayList({
   total: said,
   under,
   sealed,
+  others,
   onPress,
   can,
   hint,
@@ -94,6 +97,8 @@ export function PayList({
   under?: ReactNode;
   /** Amounts are hidden on Home: this opens on what others see. */
   sealed?: boolean;
+  /** Where others see who is paid, and only the amounts are hidden (Solana): what they see of each, and the line under it. */
+  others?: { who: (x: Payee) => string; note: string };
   onPress?: (x: Payee) => void;
   /** Who can be pressed, when not everyone can. */
   can?: (x: Payee) => boolean;
@@ -123,7 +128,7 @@ export function PayList({
         ) : (
           <Animated.View entering={FadeIn.duration(260)}>
             <T size={42} weight="medium" tight tnum={false}>
-              {`${team.length} payments`}
+              {`${team.length} ${others ? (team.length === 1 ? 'account' : 'accounts') : 'payments'}`}
             </T>
           </Animated.View>
         )}
@@ -144,6 +149,19 @@ export function PayList({
               )}
             </Animated.View>
           ))
+        ) : others ? (
+          <View style={{ flexDirection: 'row' }}>
+            <View style={{ flex: 1 }}>
+              {team.slice(0, glass).map((x) => (
+                <View key={x.id ?? x.name} style={{ height: ROW, justifyContent: 'center' }}>
+                  <T size={15} weight="medium" tnum={false}>
+                    {others.who(x)}
+                  </T>
+                </View>
+              ))}
+            </View>
+            <RibGlass width={AMOUNTS} height={ROW * glass} size={22} delay={0} shapes={team.slice(0, glass).map((_, i) => ({ text: '$0,000', x: 'end' as const, y: ROW * i + ROW / 2 + 8 }))} />
+          </View>
         ) : (
           <RibGlass
             width={width}
@@ -166,7 +184,7 @@ export function PayList({
       ) : null}
       {mine && !note ? null : (
         <T size={13} tone="soft" style={{ marginTop: 14 }}>
-          {mine ? note : 'No names, no amounts, and nothing that says who paid.'}
+          {mine ? note : (others?.note ?? 'No names, no amounts, and nothing that says who paid.')}
         </T>
       )}
     </View>

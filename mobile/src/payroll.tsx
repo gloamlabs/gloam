@@ -8,6 +8,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 
 import type { BookPorts } from '@/money/accountBook';
+import { chains as engine } from '@/money/chains';
+import { SOLANA_ID } from '@/money/chains/assets';
+import { useChains } from '@/money/chains/ChainsProvider';
+import { linkPaid, linkUnsent, type ChainMoveRecord } from '@/money/chains/moves';
 import { MONEY_NETWORKS } from '@/money/config';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
@@ -17,11 +21,14 @@ import { sentId } from '@/money/multiSend';
 import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes, payrollRunning, resolvePeople, runPayroll, runShape, weiOf, type PayOrder, type PayrollStage } from '@/money/payroll';
 import { approverKey, approverLabel, approversNext, approversNow, approverWallet, MAX_APPROVERS, parseApproverInput, readReply, requestLink, runSummary, type ApprovalPolicy, type Approver, type ContractCheck } from '@/money/payrollApproval';
 import { finished, NO_TEAM, PayrollGone, type Payroll, type PayrollHead, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
+import { checkSolanaPeople, draftSolanaPayroll, leaveOutSolana, NO_APPROVAL, runSolanaPayroll, SOLANA_DOLLARS, solanaMisfit, vaultMisfit, type SolanaPayrollDeps } from '@/money/payrollSolana';
 import { sentLinkState, type SentLinkState } from '@/money/spend';
 import { remindPaydays } from '@/notify';
 
 /** Whether the balance covers everyone: null while there is nothing to ask. */
-export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string };
+export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string } | { ok: false; short: 0; /** What is in the way, in words. */ why: string };
+/** Dollars outside the vaults that a team can be paid from. */
+export type Pot = { chainId: number; symbol: string; network: string; usd: number };
 
 /** Where the unfinished payday stands with the person who approves it. */
 export type ApprovalState =
@@ -44,7 +51,9 @@ export type PayrollApi = {
   /** The payday being paid, or the one that isn't finished. */
   current: Payroll | null;
   /** Who is being paid now, and how far that is. */
-  now: { row: string; stage: PayrollStage } | null;
+  now: { row: string; /** Everyone in the same payment, where one pays several. */ rows?: readonly string[]; stage: PayrollStage } | null;
+  /** Dollars on Solana, where there are any. */
+  pots: readonly Pot[];
   running: boolean;
   /** It stops once the person being paid now is. */
   stopping: boolean;
@@ -52,7 +61,7 @@ export type PayrollApi = {
   startOver: () => Promise<void>;
   cover: (people: PayrollPerson[], chainId: number, symbol: string) => Promise<Cover>;
   /** Where each person is paid, checked now. Throws in words, with their name. */
-  check: (people: PayrollPerson[]) => Promise<Map<string, string>>;
+  check: (people: PayrollPerson[], chainId: number, symbol: string) => Promise<Map<string, string>>;
   /** Writes the payday down and starts paying. Resolves once it is written. */
   start: (people: PayrollPerson[], tags: Map<string, string>, chainId: number, symbol: string, /** The day of the calendar it is for. */ covers?: string) => Promise<string>;
   carryOn: () => void;
@@ -87,12 +96,12 @@ export type PayrollApi = {
   /** All of it that a copy carries (money/accountBook). Null while the account is still opening. */
   book: BookPorts['payroll'] | null;
   /** The claim link one person was paid with, and whether it was used. Null until it is known here. */
-  link: (row: PayrollRow) => Promise<{ url: string; state: SentLinkState } | null>;
+  link: (row: PayrollRow, of: Payroll) => Promise<{ url: string; state: SentLinkState } | null>;
 };
 
 const no = () => Promise.reject(new Error('Your private balance is still opening.'));
 const OFF: PayrollApi = {
-  on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, running: false, stopping: false,
+  on: false, loading: false, gone: false, problem: null, team: NO_TEAM, heads: [], current: null, now: null, pots: [], running: false, stopping: false,
   saveTeam: no, startOver: no, cover: no, check: no, start: no, carryOn: () => {}, stop: () => {}, leave: no, open: async () => null, link: async () => null,
   approvers: { now: [], next: [], changesAt: null }, addApprover: no, removeApprover: no, keepApprovers: no, approval: null, approvalLink: () => null, askAgain: no, recheck: () => {}, takeAnswer: no, books: null, saveBooks: no, calendar: null, today: '2026-01-01', saveCalendar: no, book: null,
 };
@@ -109,6 +118,7 @@ const contractCheck: ContractCheck = async ({ typed, text, signature, signer, ch
   return (await c.verifyTypedData({ address: signer, ...typed, signature }).catch(() => false)) || c.verifyMessage({ address: signer, message: text, signature }).catch(() => false);
 };
 const say = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
+const NO_POTS: readonly Pot[] = [];
 
 export function PayrollProvider({ children }: { children: ReactNode }) {
   const { payroll: port } = useMoney();
@@ -125,6 +135,55 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     latest.current = port;
   });
+  // The accounts on Solana, read the same way.
+  const chains = useChains();
+  const there = useRef(chains);
+  useEffect(() => {
+    there.current = chains;
+  });
+  const { accounts } = chains;
+  const pots = useMemo<readonly Pot[]>(() => {
+    const out = SOLANA_DOLLARS.flatMap((a) => {
+      const most = accounts.reduce((m, x) => (x.chain === 'solana' && (x.balances[a.id] ?? 0n) > m ? x.balances[a.id]! : m), 0n);
+      return most > 0n ? [{ chainId: SOLANA_ID, symbol: a.symbol, network: 'Solana', usd: Number(most) / 10 ** a.decimals }] : [];
+    });
+    return out.length ? out : NO_POTS;
+  }, [accounts]);
+  /** The account on Solana a team is paid from: the one with the most of that coin. */
+  const payer = useCallback((symbol: string) => {
+    const asset = SOLANA_DOLLARS.find((a) => a.symbol === symbol);
+    const mine = there.current.accounts.filter((x) => x.chain === 'solana' && x.address).map((x) => ({ id: x.id, address: x.address, balance: (asset && x.balances[asset.id]) ?? 0n }));
+    return mine.sort((a, b) => (a.balance === b.balance ? 0 : a.balance > b.balance ? -1 : 1))[0] ?? null;
+  }, []);
+  /** What a payday from Solana does there, in the account it was agreed for. */
+  const onSolana = useCallback((id: string): Omit<SolanaPayrollDeps, 'book' | 'currentAccount' | 'shouldStop' | 'onChange'> => {
+    // Each opens the account first if the page lost it, and keeps what the account learned.
+    const act = <T,>(job: () => Promise<T>) => there.current.act(id, job, false);
+    return {
+      build: (asset, people) => act(() => engine.solana.teamBuild(id, asset, people)),
+      send: (batch) => act(() => engine.solana.teamSend(id, batch)),
+      drop: (batch) => act(() => engine.solana.teamDrop(id, batch)),
+      look: (b) => act(() => engine.solana.teamLook(id, b)),
+      makeLink: async (asset, amount) => {
+        const made = await act(() => engine.solana.linkStart(id, asset, amount));
+        const units = amount.toString();
+        const kept: ChainMoveRecord = { v: 1, chain: 'solana', tx: made.address, kind: 'link', asset, amount: units, got: units, fee: '0', to: made.address, at: Date.now(), explorer: null, usd: null, link: made.url };
+        await there.current.remember(id, kept);
+        return made.address;
+      },
+      linkAt: async (to) => (await there.current.linkAt(id, to))?.url ?? null,
+      unmakeLink: (to) => there.current.edit(id, (l) => linkUnsent(l, to)),
+      landed: async (p, rows, tx) => {
+        const at = Date.now();
+        const explorer = `https://solscan.io/tx/${tx}`;
+        for (const r of rows) if (r.linkTo) await there.current.edit(id, (l) => linkPaid(l, r.linkTo!, { tx, fee: '0', explorer, at }));
+        const people = rows.filter((r) => r.tag);
+        if (!people.length) return;
+        const units = people.reduce((s, r) => s + BigInt(r.amountWei), 0n).toString();
+        await there.current.remember(id, { v: 1, chain: 'solana', tx, kind: 'out', asset: p.asset, amount: units, got: units, fee: '0', to: people[0].tag!, at, explorer, usd: null, ...(people.length > 1 ? { people: people.length } : {}) });
+      },
+    };
+  }, []);
   const patch = useCallback((who: string, f: (k: Loaded) => Loaded) => setKept((k) => (k && k.account === who ? f(k) : k)), []);
 
   const run = useCallback(
@@ -135,23 +194,24 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
       wantStop.current = false;
       setStopping(false);
       setBusy(at.account);
+      patch(at.account, (k) => ({ ...k, problem: null }));
       // The phone going to sleep would only pause it, but nobody wants to find it half done.
       await activateKeepAwakeAsync(AWAKE).catch(() => undefined);
       try {
         // A quiet pass over an older payday may still be sending a message: it ends by itself.
         for (let i = 0; i < 120 && payrollRunning(at.account); i++) await new Promise((r) => setTimeout(r, 500));
-        const out = await runPayroll(id, {
-          ...at.deps,
-          contractCheck,
+        const from = (await at.book.get(id))?.account;
+        const watched = {
           book: at.book,
-          runs: at.runs,
-          notes: () => at.notes(),
           shouldStop: () => wantStop.current,
-          onChange: (p, n) => {
+          onChange: (p: Payroll, n: PayrollApi['now']) => {
             patch(at.account, (k) => ({ ...k, current: p }));
             setNow(n);
           },
-        });
+        };
+        const out = from
+          ? await there.current.act(from.id, () => runSolanaPayroll(id, { ...onSolana(from.id), ...watched, currentAccount: at.deps.currentAccount }))
+          : await runPayroll(id, { ...at.deps, ...watched, contractCheck, runs: at.runs, notes: () => at.notes() });
         patch(at.account, (k) => ({ ...k, current: out }));
       } catch (e) {
         const why = say(e);
@@ -167,7 +227,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         latest.current?.refresh();
       }
     },
-    [patch],
+    [patch, onSolana],
   );
 
   // Read once per account. A payday the app was closed in the middle of is shown as it stands, and waits for the person.
@@ -195,7 +255,8 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
 
   // What the approver's word is worth right now: read again when the payday, the rule or the hour changes.
   const [clock, setClock] = useState(() => Date.now());
-  const unpaid = kept?.account === account && kept.current && !finished(kept.current.status) ? kept.current : null;
+  // One from Solana can't be approved: it is refused where someone has to (money/payrollSolana).
+  const unpaid = kept?.account === account && kept.current && !kept.current.account && !finished(kept.current.status) ? kept.current : null;
   const policy = kept?.account === account ? kept.policy : null;
   const calendar = kept?.account === account ? kept.calendar : null;
   const dated = Boolean(policy || calendar);
@@ -272,6 +333,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
       heads: mine?.heads ?? [],
       current: mine?.current ?? null,
       now: running ? now : null,
+      pots,
       running,
       stopping,
       saveTeam: async (team) => {
@@ -283,17 +345,46 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         await again();
       },
       cover: async (people, chainId, symbol) => {
+        const no = (why: string): Cover => ({ ok: false, short: 0, why });
+        if (chainId === SOLANA_ID) {
+          const from = payer(symbol);
+          if (!from && there.current.unread.includes('solana')) return no('Your Solana account is still opening.');
+          if (inForce.length) return no(NO_APPROVAL);
+          const wrong = solanaMisfit(people, from?.address);
+          if (wrong) return no(wrong);
+          const { decimals } = SOLANA_DOLLARS.find((a) => a.symbol === symbol)!;
+          const need = people.reduce((s, x) => s + (weiOf(x.amount, decimals) ?? 0n), 0n);
+          const have = from?.balance ?? 0n;
+          return need > have ? { ok: false, short: Number(need - have) / 10 ** decimals } : { ok: true };
+        }
+        const wrong = vaultMisfit(people);
+        if (wrong) return no(wrong);
         const { net, token } = port.find(chainId, symbol);
         const rows = people.map((x) => ({ id: x.id, amountWei: weiOf(x.amount, token.decimals) ?? 0n, link: !x.to.trim() })).filter((r) => r.amountWei > 0n);
         const got: PayOrder = payOrder(rows, payrollNotes(await port.notes(), net, token), token.address);
         if (got.ok) return { ok: true };
         return 'row' in got ? { ok: false, short: 0, name: people.find((x) => x.id === got.row)?.name ?? 'someone' } : { ok: false, short: Number(got.shortWei) / 10 ** token.decimals };
       },
-      check: (people) => resolvePeople(people),
+      check: async (people, chainId, symbol) => {
+        if (chainId !== SOLANA_ID) return resolvePeople(people);
+        const from = payer(symbol);
+        if (!from) throw new Error('Your Solana account is still opening. Try again in a moment.');
+        return checkSolanaPeople(people, from.address, (owners) => there.current.act(from.id, () => engine.solana.canPay(from.id, owners), false));
+      },
       start: async (people, tags, chainId, symbol, covers) => {
         if (going.current) throw new Error('A payday is already running.');
         const last = await port.book.current();
         if (last && !finished(last.status)) throw new Error('The last payday isn’t finished. Carry on with it, or end it first.');
+        if (chainId === SOLANA_ID) {
+          if (approversNow((await port.book.read()).policy, Date.now()).length) throw new Error(NO_APPROVAL);
+          const from = payer(symbol);
+          if (!from) throw new Error('Your Solana account is still opening. Try again in a moment.');
+          const p = draftSolanaPayroll({ people, tags, account: from, symbol, balance: from.balance, covers });
+          await port.book.put(p);
+          patch(account, (k) => ({ ...k, current: p, problem: null }));
+          void run(p.id);
+          return p.id;
+        }
         const { net, token } = port.find(chainId, symbol);
         const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes(), covers });
         // Someone has to approve it: written down and waiting, with nothing of it made.
@@ -313,7 +404,8 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
       },
       leave: async (who) => {
         if (!mine?.current) return;
-        const out = await leaveOut(mine.current.id, who, { ...port.deps, book: port.book, runs: port.runs });
+        const from = mine.current.account;
+        const out = from ? await leaveOutSolana(mine.current.id, who, { ...onSolana(from.id), book: port.book }) : await leaveOut(mine.current.id, who, { ...port.deps, book: port.book, runs: port.runs });
         const f = await port.book.read();
         patch(account, (k) => ({ ...k, ...f, current: out }));
         port.refresh();
@@ -383,16 +475,27 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         await keep(next);
         return got && !got.ok ? { ok: false, message: got.message } : { ok: true, message: got ? `Approved by ${approverLabel(got.approver)}.` : 'Approved.' };
       },
-      link: async (row) => {
+      link: async (row, of) => {
+        if (of.account) {
+          const kept = row.linkTo ? await there.current.linkAt(of.account.id, row.linkTo) : null;
+          if (!kept) return null;
+          const { url, used } = kept;
+          if (used) return { url, state: used };
+          const r = await engine.solana.readLink(url).catch(() => null);
+          const state: SentLinkState = !r || r.locked ? 'unknown' : Object.values(r.unspent).some((v) => BigInt(v) > 0n) ? 'open' : r.notes > 0 ? 'claimed' : 'unknown';
+          return { url, state };
+        }
         const note = (await port.notes()).find((n) => n.id === sentId(row.runId, 0) && n.link);
         const got = note ? await sentLinkState(note) : null;
         return got ? { url: got.url, state: got.state } : null;
       },
     };
-  }, [port, account, kept, busy, now, stopping, patch, run, clock, today, approval]);
+  }, [port, account, kept, busy, now, stopping, patch, run, clock, today, approval, pots, payer, onSolana]);
 
   return <PayrollCtx.Provider value={value}>{children}</PayrollCtx.Provider>;
 }
 
 /** The networks and coins a team can be paid from: dollars only. */
-export const payFrom = (chainId: number, symbol: string) => MONEY_NETWORKS.some((n) => n.chainId === chainId && n.stables.some((t) => t.symbol === symbol));
+export const payFrom = (chainId: number, symbol: string) => (chainId === SOLANA_ID ? SOLANA_DOLLARS.some((a) => a.symbol === symbol) : MONEY_NETWORKS.some((n) => n.chainId === chainId && n.stables.some((t) => t.symbol === symbol)));
+/** What the network a payday is paid from is called. */
+export const payNetwork = (chainId: number) => (chainId === SOLANA_ID ? 'Solana' : (MONEY_NETWORKS.find((n) => n.chainId === chainId)?.name ?? null));

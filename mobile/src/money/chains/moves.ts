@@ -110,7 +110,11 @@ export type ChainMoveRecord = {
   used?: 'claimed' | 'taken';
   /** A claim: of a link this account made (taking it back). */
   back?: boolean;
+  /** Solana: one payment to this many people (a payday, ../payrollSolana). `to` is the first of them. */
+  people?: number;
 };
+/** The most one payment there pays. */
+const PEOPLE_MAX = 15;
 
 const DIGITS = /^\d+$/;
 const KINDS: ReadonlySet<string> = new Set(['out', 'cashout', 'claim', 'link', 'add']);
@@ -154,6 +158,7 @@ export function isMoveRecord(v: unknown): v is ChainMoveRecord {
   if (r.kind === 'link' ? typeof r.link !== 'string' || !LINK[r.chain as ChainKey].test(r.link) : r.link !== undefined) return false;
   if (r.used !== undefined && (r.kind !== 'link' || (r.used !== 'claimed' && r.used !== 'taken'))) return false;
   if (r.back !== undefined && (r.kind !== 'claim' || typeof r.back !== 'boolean')) return false;
+  if (r.people !== undefined && (r.chain !== 'solana' || r.kind !== 'out' || !Number.isInteger(r.people) || r.people < 2 || r.people > PEOPLE_MAX)) return false;
   return true;
 }
 
@@ -247,6 +252,8 @@ export function crossedTo(list: readonly ChainMoveRecord[], tx: string, end: Cro
 export function recordPayee(r: ChainMoveRecord): SentTo | null {
   // A bridge's one-time address is nobody to pay again.
   if (r.trip) return null;
+  // A payday is not one person to pay again.
+  if (r.people) return null;
   if (r.kind === 'out') return { kind: `${r.chain}-private`, to: r.to, at: r.at };
   if (r.kind === 'cashout') return { kind: outChain(r.net) || r.cross ? 'evm' : r.chain, to: r.to, at: r.at };
   return null;
@@ -255,7 +262,8 @@ export function recordPayee(r: ChainMoveRecord): SentTo | null {
 const short = shortAddress;
 
 /** What the receipt says of who sees it, as the review said it before the slide. */
-export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net' | 'cross'>): string {
+export function seenBy(r: Pick<ChainMoveRecord, 'chain' | 'kind' | 'first' | 'back' | 'net' | 'cross' | 'people'>): string {
+  if (r.people) return 'Your private account and theirs show on chain. The amounts and the token do not.';
   if (r.kind === 'add') return 'Your Solana account and both amounts are public, so they can be matched. Which private balance paid is not, nor what you do with it after.';
   if (r.cross) return `Your private account, the amount and the address on ${r.cross.land} are public.`;
   const there = outChain(r.net);
@@ -305,7 +313,7 @@ export function recordMove(r: ChainMoveRecord, price?: number, id?: string): Mov
   return {
     id: moveIdOf(r),
     kind: r.kind === 'claim' ? 'in' : r.kind === 'link' ? 'out' : r.kind,
-    who: r.kind === 'add' ? `Bought ${asset.symbol}` : r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${land ? ` on ${land}` : ''}` : short(r.to),
+    who: r.kind === 'add' ? `Bought ${asset.symbol}` : r.kind === 'claim' ? (r.back ? 'Took back a link' : 'Claimed a link') : r.kind === 'link' ? 'Claim link' : r.trip ? `To your Gloam wallet on ${r.trip.land}` : r.kind === 'cashout' ? `To ${short(r.to)}${land ? ` on ${land}` : ''}` : r.people ? `Payroll, ${r.people} people` : short(r.to),
     at: r.at,
     usd: usd ?? 0,
     ...(usd === null ? { hiddenAmount: true } : {}),

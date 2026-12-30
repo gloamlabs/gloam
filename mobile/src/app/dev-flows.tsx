@@ -155,7 +155,7 @@ const GETTING = {
 const FAR_LOOKS = {
   'far-get': GETTING,
   'far-got': GETTING,
-  'far-get-open': { ...GETTING, end: { state: 'address', why: 'Your SOL is on Solana, at your own address, and not private yet. Gloam’s Solana relay is paused for a moment.' } },
+  'far-get-open': { ...GETTING, end: { state: 'address', why: 'Your SOL is on Solana, at your own address, and not private yet. Gloam’s Solana relay is paused for a moment.' }, back: true },
   'far-get-stark': { ...FROM_STARK, ...GETTING, stage: 'landed' },
   'far-sell': SELLING,
   'far-sold': SELLING,

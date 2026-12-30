@@ -45,7 +45,7 @@ function Sample() {
   );
 }
 
-export function PayrollFilePage({ team, onSave, onBack, onClose, pick = pickList }: { team: readonly PayrollPerson[]; onSave: (people: PayrollPerson[]) => void; onBack: () => void; onClose: () => void; /** Where the file comes from, for the previews. */ pick?: () => Promise<Uint8Array | null> }) {
+export function PayrollFilePage({ team, onSave, onBack, onClose, solana = false, pick = pickList }: { team: readonly PayrollPerson[]; onSave: (people: PayrollPerson[]) => void; onBack: () => void; onClose: () => void; /** The team can be paid from Solana, so an address there counts. */ solana?: boolean; /** Where the file comes from, for the previews. */ pick?: () => Promise<Uint8Array | null> }) {
   const stack = useWindowDimensions().fontScale >= 1.3;
   const [list, setList] = useState<FileList | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -61,7 +61,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, pick = pickList
     setBusy(true);
     try {
       const bytes = await pick();
-      if (bytes) show(readPayrollFile(bytes));
+      if (bytes) show(readPayrollFile(bytes, solana));
     } catch (e) {
       setProblem(e instanceof Error && /too big/.test(e.message) ? e.message : 'That file couldn’t be opened. If it is in iCloud or Drive, open it there once, then choose it again.');
     }
@@ -90,7 +90,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, pick = pickList
               label="Paste rows"
               onText={(t) => {
                 setProblem(null);
-                show(readPayrollText(t));
+                show(readPayrollText(t, solana));
               }}
             />
             <Button label="Choose a file" flex={!stack} busy={busy} onPress={() => void choose()} />
@@ -100,7 +100,7 @@ export function PayrollFilePage({ team, onSave, onBack, onClose, pick = pickList
       <Lead title={'Everyone at once,\nfrom a spreadsheet'} sub="Excel or CSV, or the file your payroll app exports. It is read on this phone, and only you can see it." />
       <Sample />
       <T size={13} tone="soft" style={{ marginTop: 14 }}>
-        Paid to is an @name or a Gloam address. Leave it empty and you get a link to send them.
+        {`Paid to is an @name${solana ? ', a Gloam address or a Solana one' : ' or a Gloam address'}. Leave it empty and you get a link to send them.`}
       </T>
     </Tray>
   );

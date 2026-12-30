@@ -24,6 +24,7 @@ import { MULTI_SEND } from '@/data/flags';
 
 import { spendable } from './balance';
 import { MONEY_NETWORKS, type MoneyNetwork, type MoneyToken } from './config';
+import { solanaAddressProblem } from './chains/rules';
 import { lookupName, nameFromPayInput, type NameRecord } from './names';
 import { endSavedPayment, newRunId, planPrivateSend, resumeSavedPayment, savePayrollPayment, sentId } from './multiSend';
 import { approversNow, checkRunApproval, newSalt, type ApprovalCheck, type ApprovalLine, type ApprovalPolicy, type ContractCheck, type RunShape } from './payrollApproval';
@@ -54,8 +55,16 @@ export function weiOf(typed: string, decimals: number): bigint | null {
   return v > 0n ? v : null;
 }
 
-/** What is wrong with where a person is paid, or null. A wallet address is refused: paying one would be public. */
-export function payToProblem(to: string): string | null {
+/** Whether this is written like a Solana address. That there is a private account there is asked of Solana. */
+export const isSolanaPayee = (to: string) => solanaAddressProblem(to) === null;
+
+/**
+ * What is wrong with where a person is paid, or null. A wallet address is refused: paying one would be public.
+ * `solana`: a team can be paid from there too, so an address there is fine, or (`only`) it is, so nothing else is.
+ */
+export function payToProblem(to: string, solana?: 'too' | 'only'): string | null {
+  if (isSolanaPayee(to)) return solana ? null : 'That is a Solana address, and you have no dollars there to pay it from. Use their @name or Gloam address, or leave it empty to pay with a link.';
+  if (solana === 'only' && to.trim()) return 'This team is paid from Solana. Use their Solana address, or leave it empty to pay with a link.';
   const r = classifyRecipient(to);
   if (r.kind === 'address') return 'That is a public wallet, and paying it would show the amount. Use their @name or Gloam address, or leave it empty to pay with a link.';
   return r.kind === 'bad' ? r.why : null;

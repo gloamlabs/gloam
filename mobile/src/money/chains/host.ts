@@ -42,6 +42,7 @@ const MOVES_MONEY: ReadonlySet<ChainsRequest['op']> = new Set<ChainsRequest['op'
   'solana.cashOut',
   'solana.linkGo',
   'solana.putBack',
+  'solana.teamSend',
   'starknet.add',
   'starknet.pay',
   'starknet.cashOut',

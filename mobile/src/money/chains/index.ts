@@ -2,9 +2,9 @@ import { Platform } from 'react-native';
 
 import type { OutDelivery, OutPrice } from './cashOutTo';
 import { request } from './host';
-import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
+import type { ChainsPing, ChainsRequest, Opened, SolanaBalances, SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetBalances, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutFees, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarAsked, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarRequestLinks, StellarSent } from './types';
 
-export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
+export type { SolanaCashedOut, SolanaClaimed, SolanaHistoryRow, SolanaLinkPaid, SolanaLinkRead, SolanaLinkStarted, SolanaPutBack, SolanaSent, SolanaTeamBuilt, SolanaTeamLooked, SolanaTeamSent, SolanaTxState, StarknetClaimed, StarknetHistoryTx, StarknetLinkMade, StarknetLinkRead, StarknetLinkStarted, StarknetOutSent, StarknetPayee, StarknetReceived, StarknetRelay, StarknetSent, StellarAccepted, StellarBalances, StellarCashedOut, StellarClaimed, StellarHistoryRow, StellarLinkPaid, StellarLinkRead, StellarLinkStarted, StellarNetwork, StellarRelay, StellarSent } from './types';
 
 let standIn: ((req: ChainsRequest) => Promise<unknown>) | null = null;
 /**
@@ -56,6 +56,15 @@ export const chains = {
     /** Make what sits at account `id`'s own address private. Gloam pays the fee. */
     putBack: (id: string, asset: string) => ask<SolanaPutBack>({ op: 'solana.putBack', id, asset }),
     status: (signature: string, blockhash: string) => ask<SolanaTxState>({ op: 'solana.status', signature, blockhash }),
+    /** Which of these addresses have a private account to be paid at. */
+    canPay: (id: string, owners: readonly string[]) => ask<{ ready: Record<string, boolean> }>({ op: 'solana.canPay', id, owners: [...owners] }).then((r) => r.ready),
+    /** Up to 15 people in one private transfer, signed and not sent. Write down what it says, then teamSend. */
+    teamBuild: (id: string, asset: string, people: readonly { to: string; amount: bigint; link?: string }[]) =>
+      ask<SolanaTeamBuilt>({ op: 'solana.teamBuild', id, asset, people: people.map((x) => ({ to: x.to, amount: x.amount.toString(), ...(x.link ? { link: x.link } : {}) })) }),
+    teamSend: (id: string, batch: string) => ask<SolanaTeamSent>({ op: 'solana.teamSend', id, batch }),
+    teamDrop: (id: string, batch: string) => ask<{ dropped: true }>({ op: 'solana.teamDrop', id, batch }),
+    teamLook: (id: string, b: { nullifiers: readonly string[]; blockhash: string; message: string; signature?: string }) =>
+      ask<SolanaTeamLooked>({ op: 'solana.teamLook', id, nullifiers: [...b.nullifiers], blockhash: b.blockhash, message: b.message, ...(b.signature ? { signature: b.signature } : {}) }),
     close: (id: string) => ask<{ closed: true }>({ op: 'solana.close', id }),
   },
   starknet: {

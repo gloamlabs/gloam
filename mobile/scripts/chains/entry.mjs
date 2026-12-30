@@ -80,6 +80,7 @@ import { decodeSplAssetRegistry } from '@heliuslabs/spr/interface';
 
 import { bringIn } from './cctpIn.ts';
 import { cashOutTo, readOutInfo } from './cctpOut.ts';
+import { solanaTeam } from './solanaTeam.mjs';
 import { stellarOps } from './stellar.ts';
 import { sureOrNot } from './unsure.ts';
 
@@ -313,9 +314,8 @@ async function solanaCashOut(req) {
 
 /* ------------------------------------------------------------ public money at a Solana address */
 
-/** One question to Solana, never longer than 15 seconds. No answer is said, never read as nothing. */
-async function solanaAsk(method, params, good) {
-  let value;
+/** One question to Solana, never longer than 15 seconds. Undefined when it didn't answer. */
+async function solanaCall(method, params) {
   try {
     const res = await fetch(solanaEndpoints(location.origin).rpc, {
       method: 'POST',
@@ -323,10 +323,15 @@ async function solanaAsk(method, params, good) {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(15_000),
     });
-    value = (await res.json())?.result?.value;
+    return (await res.json())?.result;
   } catch {
-    value = undefined;
+    return undefined;
   }
+}
+
+/** The same for an answer that comes as a value. No answer is said, never read as nothing. */
+async function solanaAsk(method, params, good) {
+  const value = (await solanaCall(method, params))?.value;
   if (!good(value)) throw new Error('Solana is slow to answer. Try again.');
   return value;
 }
@@ -621,7 +626,11 @@ async function solanaLinkGo(req) {
   }
 }
 
+/** A payday from a private account here (./solanaTeam.mjs). */
+const team = solanaTeam({ accountOf: solanaOf, assetOf: solanaAssetOf, amountOf, linkOf: solanaLinkOf, linkKeypair: solanaLinkKeypair, ask: solanaCall });
+
 function closeSolana(req) {
+  team.forget(req.id);
   const e = solana.get(req.id);
   if (e) closeSolanaAccount(e.account);
   solana.delete(req.id);
@@ -1050,6 +1059,7 @@ const ops = {
   'solana.waiting': solanaWaiting,
   'solana.putBack': solanaPutBack,
   'solana.status': solanaStatus,
+  ...team.ops,
   'solana.close': closeSolana,
   'starknet.open': openStarknet,
   'starknet.balances': starknetBalancesOp,

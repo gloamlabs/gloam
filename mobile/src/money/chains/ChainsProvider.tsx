@@ -111,6 +111,8 @@ export type Chains = {
   remember: (id: string, r: ChainMoveRecord) => Promise<void>;
   /** A change to account `id`'s kept moves (a link paid or used), sealed back. */
   edit: (id: string, f: (list: ChainMoveRecord[]) => ChainMoveRecord[]) => Promise<void>;
+  /** The link account `id` made whose one-time account is `address`, as it is kept now. Null when it isn't. */
+  linkAt: (id: string, address: string) => Promise<{ url: string; used?: 'claimed' | 'taken' } | null>;
   /** How a cash out from here to another network ended (row `moveId` of Activity), once the bridge said. A row that isn't one of these is left alone. */
   crossed: (moveId: string, end: CrossingEnd, tx?: string) => Promise<void>;
   /** Stellar: accept a payment that waits, so it is this account's and its sender can't take it back. Goes on if the sheet closes. */
@@ -121,7 +123,7 @@ export type Chains = {
 };
 
 const signIn = () => Promise.reject(new Error('Sign in first.'));
-const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, backs: [], openNew: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, crossed: async () => {}, accept: signIn, accepting: [], refresh: () => {} };
+const OFF: Chains = { status: 'off', open: OPEN_CHAINS, accounts: [], known: 0, unread: [], failed: [], settled: true, holdings: [], addCode: signIn, backs: [], openNew: signIn, addSeeds: signIn, act: signIn, moves: [], sent: [], remember: signIn, edit: signIn, linkAt: async () => null, crossed: async () => {}, accept: signIn, accepting: [], refresh: () => {} };
 const Ctx = createContext<Chains>(OFF);
 
 const READ_GAP_MS = 20_000;
@@ -409,6 +411,20 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     [keyOf],
   );
 
+  const linkAt = useCallback(
+    async (id: string, address: string) => {
+      const who = current.current;
+      const s = sourcesRef.current.find((x) => x.id === id);
+      if (!who || !s) return null;
+      await writing.current;
+      const text = await AsyncStorage.getItem(movesStorageKey(who, id));
+      if (current.current !== who) return null;
+      const r = openMoves(keyOf(s), id, text).find((x) => x.kind === 'link' && x.to === address);
+      return r?.link ? { url: r.link, ...(r.used ? { used: r.used } : {}) } : null;
+    },
+    [keyOf],
+  );
+
   // Each account's kept moves, read when the accounts change (after any change still being written).
   useEffect(() => {
     const who = current.current;
@@ -668,8 +684,8 @@ export function ChainsProvider({ children }: { children: ReactNode }) {
     const unread = [...new Set(sources.filter((s) => !read.has(s.id)).map((s) => s.chain))];
     // With two accounts on a chain, one that was never read is what the total lacks.
     const failed = [...new Set(shown.filter((a) => a.error).map((a) => a.chain))].map((chain) => ({ chain, counted: shown.every((a) => a.chain !== chain || !a.error || Object.keys(a.balances).length > 0) }));
-    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, backs, openNew, addSeeds, act, moves, sent, remember, edit: change, crossed, accept, accepting, refresh: () => void readAll(true) };
-  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, backs, openNew, addSeeds, act, remember, change, crossed, accept, accepting, readAll]);
+    return { status, open: OPEN_CHAINS, accounts: shown, known: ids.size, unread, failed, settled: mine !== null && !unread.length, holdings, addCode, backs, openNew, addSeeds, act, moves, sent, remember, edit: change, linkAt, crossed, accept, accepting, refresh: () => void readAll(true) };
+  }, [owner, sig, sources, mine, status, accounts, prices, records, clock, addCode, backs, openNew, addSeeds, act, remember, change, linkAt, crossed, accept, accepting, readAll]);
 
   // A payment that came in since the last look: the same quiet heads-up a vault's gets, never how much or from whom.
   const { moves } = value;

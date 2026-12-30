@@ -15,6 +15,11 @@ export type ChainsRequest =
   | { op: 'solana.waiting'; id: string }
   | { op: 'solana.putBack'; id: string; asset: string }
   | { op: 'solana.status'; signature: string; blockhash: string }
+  | { op: 'solana.canPay'; id: string; owners: string[] }
+  | { op: 'solana.teamBuild'; id: string; asset: string; people: { to: string; amount: string; link?: string }[] }
+  | { op: 'solana.teamSend'; id: string; batch: string }
+  | { op: 'solana.teamDrop'; id: string; batch: string }
+  | { op: 'solana.teamLook'; id: string; nullifiers: string[]; blockhash: string; message: string; signature?: string }
   | { op: 'solana.close'; id: string }
   | { op: 'starknet.open'; id: string; seed: string }
   | { op: 'starknet.balances'; id: string }
@@ -112,6 +117,12 @@ export type StellarHistoryRow = {
 export type ChainsPing = { ok: true; wasm: boolean; subtle: boolean };
 export type Opened = { address: string };
 export type SolanaBalances = { balances: Record<string, string>; snapshot: string | null };
+/** Part of a payday, signed and not sent: what tells later whether it landed. `too_big`: fewer people at a time. */
+export type SolanaTeamBuilt = ({ state: 'built'; batch: string; nullifiers: string[]; blockhash: string; message: string } | { state: 'too_big' }) & { snapshot: string | null };
+/** Handed to Gloam's relay. `refused`: it took nothing. `pending`: not settled yet. */
+export type SolanaTeamSent = ({ state: 'landed' | 'failed' | 'dropped' | 'pending'; signature: string } | { state: 'refused'; status: number; message: string }) & { snapshot: string | null };
+/** What became of one. `dropped`: it never landed and never can. What can't be told is an error, never one of these. */
+export type SolanaTeamLooked = ({ state: 'landed'; signature: string } | { state: 'failed' | 'dropped' | 'pending' }) & { snapshot: string | null };
 export type SolanaHistoryRow = {
   signature: string;
   slot: string;

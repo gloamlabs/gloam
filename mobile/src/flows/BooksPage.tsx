@@ -15,11 +15,10 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { WordTabs } from '@/components/WordTabs';
 import { fullDate } from '@/data/time';
-import { MONEY_NETWORKS } from '@/money/config';
 import { wentOut, type Payroll } from '@/money/payrollBook';
 import { ACCOUNT_MAX, booksFileName, journalOf, listCsv, paidAt, quickBooksCsv, readBooksSettings, writeBooksSettings, xeroCsv, type BooksSettings, type DateStyle } from '@/money/payrollBooks';
 import { clearShared, shareFile } from '@/money/shareFile';
-import { usePayroll } from '@/payroll';
+import { payNetwork, usePayroll } from '@/payroll';
 import { font, usePalette } from '@/theme';
 
 type Kind = 'quickbooks' | 'xero' | 'list';
@@ -109,7 +108,7 @@ export function BooksPage({ payday, sealed, onBack, onClose }: { payday: Payroll
   const share = async () => {
     setProblem(null);
     try {
-      if (kind === 'list') await shareFile(booksFileName(payday, 'list'), listCsv(payday, MONEY_NETWORKS.find((n) => n.chainId === payday.chainId)?.name ?? ''));
+      if (kind === 'list') await shareFile(booksFileName(payday, 'list'), listCsv(payday, payNetwork(payday.chainId) ?? ''));
       else if (!('error' in journal)) await shareFile(booksFileName(payday, kind), kind === 'xero' ? xeroCsv(journal, settings.dateStyle, settings.xero.taxRate) : quickBooksCsv(journal, settings.dateStyle));
     } catch {
       setProblem('The file couldn’t be made. Try again.');

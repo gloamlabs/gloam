@@ -14,20 +14,25 @@ import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
 import { BIO_NAME } from '@/data/platform';
 import { dayLabel } from '@/data/time';
-import { MONEY_NETWORKS } from '@/money/config';
+import { SOLANA_ID } from '@/money/chains/assets';
+import { shortAddress } from '@/money/chains/rules';
 import { useMoney } from '@/money/MoneyProvider';
+import { isSolanaPayee } from '@/money/payroll';
 import { approverLabel } from '@/money/payrollApproval';
 import { dayWords, likelyFor, paydayState } from '@/money/paydayCalendar';
 import { finished, wentOut, type Payroll, type PayrollPerson, type PayrollRow } from '@/money/payrollBook';
 import type { SentLinkState } from '@/money/spend';
 import { BooksPage } from '@/flows/BooksPage';
 import { whenOf } from '@/flows/PayrollApprovers';
-import { usePayroll, type ApprovalState } from '@/payroll';
+import { payNetwork, usePayroll, type ApprovalState } from '@/payroll';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 
 export const howMany = (n: number) => (n === 1 ? '1 person' : `${n} people`);
-export const paidTo = (to: string) => (!to.trim() ? 'Paid with a link' : to.startsWith('@') ? to : 'Gloam address');
+export const paidTo = (to: string) => (!to.trim() ? 'Paid with a link' : to.startsWith('@') ? to : isSolanaPayee(to) ? 'Solana address' : 'Gloam address');
+/** What everyone else sees of a payday from Solana, which hides less than a vault does. Nothing for the others. */
+export const solanaShows = (chainId: number, at: (x: Payee) => string | undefined) =>
+  chainId === SOLANA_ID ? { who: (x: Payee) => ((a) => (a ? shortAddress(a) : 'A one-time account'))(at(x)), note: 'Your account and theirs. Not the coin, not how much.' } : undefined;
 const valueOf = (wei: string, decimals: number) => Number(BigInt(wei)) / 10 ** decimals;
 const onDay = (at: number) => {
   const d = dayLabel(at);
@@ -59,10 +64,11 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
   const [working, setWorking] = useState(false);
   const [turn, setTurn] = useState(0);
   const [recent, setRecent] = useState<Map<string, number>>(new Map());
-  const first = useRef({ check, people, open, heads });
+  const first = useRef({ check, people, from, open, heads });
   useEffect(() => {
     let live = true;
-    first.current.check(first.current.people).then(
+    const q = first.current;
+    q.check(q.people, q.from.chainId, q.from.symbol).then(
       (t) => live && setTags(t),
       (e: unknown) => live && setProblem(e instanceof Error ? e.message : 'Could not check where they are paid.'),
     );
@@ -128,7 +134,8 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
         title={`${howMany(people.length)}, from ${from.symbol} on ${from.network}`}
         team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${onDay(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
         sealed={sealed}
-        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
+        others={solanaShows(from.chainId, (x) => people.find((o) => o.id === x.id)?.to.trim())}
+        note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : from.chainId === SOLANA_ID ? 'Your Solana account and theirs show on chain. The coin and the amounts do not. Paying is free.' : people.length === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.'}
       />
       {day ? (
         <View style={{ marginTop: 10 }}>
@@ -238,7 +245,6 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
 
   const counted = over ? p.rows.filter((r) => r.state === 'paid') : p.rows.filter((r) => r.state !== 'left');
   const paid = p.rows.filter((r) => r.state === 'paid').length;
-  const net = MONEY_NETWORKS.find((n) => n.chainId === p.chainId);
   const shown = p.rows.map((r) => ({ id: r.id, name: r.name, job: '', pay: valueOf(r.amountWei, p.decimals) }));
   // Amounts hidden on Home: every line the same, and the same share each.
   const mine = shares(sealed ? shown.map(() => ({ pay: 1 })) : shown);
@@ -248,17 +254,17 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
   // Their links: read once they are paid, and again when the balance is.
   const wanted = p.rows.filter((r) => r.state === 'paid' && !r.to).map((r) => r.id).join();
   const ask = useRef(api.link);
-  const rows = useRef(p.rows);
+  const day = useRef(p);
   useEffect(() => {
     ask.current = api.link;
-    rows.current = p.rows;
+    day.current = p;
   });
   useEffect(() => {
     if (!wanted) return;
     let on = true;
     void (async () => {
       for (const id of wanted.split(',')) {
-        const got = await ask.current(rows.current.find((r) => r.id === id)!).catch(() => null);
+        const got = await ask.current(day.current.rows.find((r) => r.id === id)!, day.current).catch(() => null);
         if (!on) return;
         if (got) setLinks((m) => new Map(m).set(id, got));
       }
@@ -280,7 +286,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
     if (r.state === 'paid') return r.to ? 'Paid' : (LINK[links.get(r.id)?.state ?? 'unknown'] ?? 'Link ready');
     if (r.unsure) return 'May have been paid. Ask them.';
     if (r.state === 'left') return r.doneWei ? `${dollars(valueOf(r.doneWei, p.decimals))} paid, then left out` : 'Not paid';
-    if (running && api.now?.row === r.id) return STAGE[api.now.stage];
+    if (running && api.now && (api.now.rows ?? [api.now.row]).includes(r.id)) return STAGE[api.now.stage];
     return r.state === 'paying' && !running ? 'Started, not finished' : 'Waiting';
   };
   const right = (x: Payee) => {
@@ -337,6 +343,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
   // Someone has to approve what is left of it, so the page is about that until they have.
   const held = live && !running && !over ? api.approval : null;
   const started = p.rows.some((r) => r.state === 'paying');
+  const together = running ? (api.now?.rows?.length ?? 1) : 1;
   const title = held && !paid
     ? held.k === 'approved'
       ? `Approved by ${held.by}, ${howMany(counted.length)}`
@@ -344,7 +351,9 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
         ? `Waiting for ${api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : 'an approver'}, ${howMany(counted.length)}`
         : `Not approved yet, ${howMany(counted.length)}`
     : running
-    ? `Paying ${Math.min(paid + 1, counted.length)} of ${counted.length}`
+    ? together > 1
+      ? `Paying ${together === counted.length ? `all ${together}` : `${together} of ${counted.length}`} at once`
+      : `Paying ${Math.min(paid + 1, counted.length)} of ${counted.length}`
     : p.status === 'done'
       ? `Paid, ${paid === p.rows.length && paid > 1 ? `all ${howMany(paid)}` : howMany(paid)}`
       : p.status === 'ended'
@@ -370,7 +379,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
           <Approval state={held} why={p.why} people={left} onEnd={() => setAsking('rest')} />
         ) : (
           <View style={{ gap: 8 }}>
-            <Problem text={p.why ?? api.problem} />
+            <Problem text={api.problem ?? p.why ?? null} />
             <Button label="End it here" kind="quiet" onPress={() => setAsking('rest')} />
             <Button label="Carry on" large onPress={api.carryOn} />
           </View>
@@ -381,6 +390,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
         total={over ? valueOf(p.rows.reduce((s, r) => s + wentOut(r), 0n).toString(), p.decimals) : counted.reduce((s, r) => s + valueOf(r.amountWei, p.decimals), 0)}
         team={shown}
         sealed={sealed}
+        others={solanaShows(p.chainId, (x) => rowOf(x).tag || rowOf(x).to || rowOf(x).linkTo)}
         sub={status}
         right={right}
         under={
@@ -399,7 +409,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       ) : null}
       {over ? (
         <View style={{ marginTop: 10 }}>
-          <Fact label="From" value={`${p.symbol} on ${net?.name ?? 'another network'}`} />
+          <Fact label="From" value={`${p.symbol} on ${payNetwork(p.chainId) ?? 'another network'}`} />
           {live && api.calendar ? <Fact label="Next payday" value={dayWords(paydayState(api.calendar, api.today).payday, api.today)} /> : null}
           {p.rows.some((r) => wentOut(r) > 0n) ? <Fact label="For your books" value="Get the file" onPress={() => setBooks(true)} /> : null}
         </View>
