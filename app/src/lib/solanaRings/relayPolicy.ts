@@ -32,8 +32,10 @@
  *    destination: the account it creates must be one the transact names, its
  *    mint a listed asset and its token program that asset's (classic SPL
  *    Token for every listed asset, so no Token-2022 account sizes). When that
- *    account does not exist yet the relay pays its rent (about 0.002 SOL), so
- *    the route counts it with registrations (ataAccounts names it), and reads
+ *    account does not exist yet the relay pays its rent (about 0.002 SOL),
+ *    which its owner can close it and keep, so the route counts it by the
+ *    signing private account, by IP and for everyone (ataAccounts names it,
+ *    signer who asked), and reads
  *    the wallet it is for (ataHolders): a token account, a mint or a program
  *    there is refused (fail closed when Solana doesn't answer). Without
  *    these rules a cash out could carry three token accounts of anyone's
@@ -155,6 +157,8 @@ export type RelayVerdict =
       kind: "register" | "transact" | "deposit";
       /** Every account the transaction names, but the programs and the relay: what the relay screens. */
       accounts: string[];
+      /** The one signer besides the relay: the private account (a main wallet in the version 0 deposit). */
+      signer: string;
       /** Token accounts the transaction creates if missing (the relay pays their rent). */
       ataAccounts: string[];
       /**
@@ -312,7 +316,7 @@ export function checkSponsoredTransaction(wire: Uint8Array, relayer: string, lim
   if (deposit && ixs.length !== 1) return no("a deposit goes alone in its transaction");
 
   const accounts = screenedAccounts(statics, ixs, relayer);
-  return { ok: true, kind: registry ? "register" : deposit ? "deposit" : "transact", accounts, ataAccounts, ataHolders, solRecipients, ...(depositor ? { depositor } : {}) };
+  return { ok: true, kind: registry ? "register" : deposit ? "deposit" : "transact", accounts, signer: otherSigner(tx.signatures, relayer), ataAccounts, ataHolders, solRecipients, ...(depositor ? { depositor } : {}) };
 }
 
 /** Every account the transaction names, but the programs and the relay: what the relay screens. */
@@ -340,6 +344,11 @@ function checkSigners(signatures: Readonly<Record<string, unknown>>, relayer: st
     }
   }
   return null;
+}
+
+/** Who signs besides the relay, once checkSigners has passed (exactly one). */
+function otherSigner(signatures: Readonly<Record<string, unknown>>, relayer: string): string {
+  return Object.keys(signatures).find((a) => a !== relayer)!;
 }
 
 /** Little-endian unsigned integer of `bytes` (a ComputeBudget value). */
@@ -414,7 +423,7 @@ function checkWalletDeposit(
   const priorityFee = ((price ?? 0n) * priced + 999_999n) / 1_000_000n;
   if (priorityFee > limits.maxPriorityFeeLamports) return no("priority fee too high");
 
-  return { ok: true, kind: "deposit", accounts: screenedAccounts(statics, ixs, relayer), ataAccounts: [], ataHolders: [], solRecipients: [], depositor };
+  return { ok: true, kind: "deposit", accounts: screenedAccounts(statics, ixs, relayer), signer: otherSigner(tx.signatures, relayer), ataAccounts: [], ataHolders: [], solRecipients: [], depositor };
 }
 
 export type { Address };

@@ -114,12 +114,16 @@ export async function ringsProxySendBudget(req: Request, kind: "send" | "resend"
 }
 
 /**
- * The relay's limits. "rent" is a registration (about 0.0016 SOL of rent) or a
- * cash out that creates the recipient's token account (about 0.002 SOL), so it
- * is held tighter than a payment. Worst case at these limits the relay spends
- * about 0.3 SOL a day on fees (each transaction at most 10,000 lamports of
- * base fee and the 50,000 lamport priority fee cap; rebroadcasts cost nothing
- * more, a transaction pays once) and 1.1 SOL on rent.
+ * The relay's limits. "rent" is a registration (about 0.0016 SOL of rent at
+ * most), so it is held tighter than a payment. "tokenAccount" is a cash out that
+ * creates the recipient's token account (about 0.002 SOL at most), tighter still:
+ * whoever owns that account can close it and keep its rent. So it is counted by
+ * the private account that signs, by IP, and for everyone, apart from
+ * registrations, which it can never use up. Worst case at these limits the
+ * relay spends about 0.3 SOL a day on fees (each transaction at most 10,000
+ * lamports of base fee and the 50,000 lamport priority fee cap; rebroadcasts
+ * cost nothing more, a transaction pays once), 0.5 SOL on registrations and
+ * 0.12 SOL on token accounts.
  *
  * A deposit (money at a private account's own address made private, or a
  * wallet with no SOL adding a token) counts as a payment, and also by its
@@ -135,6 +139,7 @@ export const RINGS_RELAY_LIMITS = {
   /** Tries per IP a minute, checked before the route spends any Solana reads on one (ringsRelayAttempt). */
   attempt: { perIpPerMin: 30 },
   rent: { perIpPerDay: 5, allPerDay: 300 },
+  tokenAccount: { perAccountPerDay: 3, perIpPerDay: 3, allPerDay: 60 },
   transact: { perIpPerMin: 10, perIpPerDay: 200, allPerMin: 120, allPerDay: 5_000 },
   deposit: { perDepositorPerDay: 20 },
 } as const;
@@ -167,7 +172,7 @@ export async function ringsRelayAttempt(req: Request, now = ringsRelayClock.now(
 
 export async function ringsRelayRate(
   req: Request,
-  kind: "rent" | "transact",
+  kind: "rent" | "tokenAccount" | "transact",
   now = ringsRelayClock.now(),
   network: RingsNetwork = SOLANA_RINGS_NETWORK
 ): Promise<RelayRate> {
@@ -179,6 +184,11 @@ export async function ringsRelayRate(
       if (mine > RINGS_RELAY_LIMITS.rent.perIpPerDay) return "limited";
       const all = await addRateCount("all", "sol-relay-rent-all", 1, now, DAY, strict);
       return all <= RINGS_RELAY_LIMITS.rent.allPerDay ? "ok" : "limited";
+    }
+    if (kind === "tokenAccount") {
+      const l = RINGS_RELAY_LIMITS.tokenAccount;
+      if ((await addRateCount(ip, "sol-relay-ata", 1, now, DAY, strict)) > l.perIpPerDay) return "limited";
+      return (await addRateCount("all", "sol-relay-ata-all", 1, now, DAY, strict)) <= l.allPerDay ? "ok" : "limited";
     }
     const t = RINGS_RELAY_LIMITS.transact;
     if ((await addRateCount(ip, "sol-relay-tx", 1, now)) > t.perIpPerMin) return "limited";
@@ -202,15 +212,33 @@ export async function ringsDepositorRate(
   now = ringsRelayClock.now(),
   network: RingsNetwork = SOLANA_RINGS_NETWORK
 ): Promise<RelayRate> {
+  return addressRate(depositor, "sol-relay-depositor-day", RINGS_RELAY_LIMITS.deposit.perDepositorPerDay, now, network);
+}
+
+/**
+ * One more cash out by private account `account` today that has the relay
+ * create a token account, and whether it pays: counted like a depositor, so
+ * one account moving between IPs still gets only so many. Asked before
+ * ringsRelayRate, so an account past its own limit never uses up everyone's.
+ */
+export async function ringsTokenAccountRate(
+  account: string,
+  now = ringsRelayClock.now(),
+  network: RingsNetwork = SOLANA_RINGS_NETWORK
+): Promise<RelayRate> {
+  return addressRate(account, "sol-relay-ata-account", RINGS_RELAY_LIMITS.tokenAccount.perAccountPerDay, now, network);
+}
+
+async function addressRate(who: string, bucket: string, limit: number, now: number, network: RingsNetwork): Promise<RelayRate> {
   let subject: string;
   try {
-    subject = Buffer.from(getAddressEncoder().encode(depositor as Address)).toString("hex");
+    subject = Buffer.from(getAddressEncoder().encode(who as Address)).toString("hex");
   } catch {
     return "limited";
   }
   try {
-    const n = await addRateCount(subject, "sol-relay-depositor-day", 1, now, DAY, { failClosed: network === "mainnet" });
-    return n <= RINGS_RELAY_LIMITS.deposit.perDepositorPerDay ? "ok" : "limited";
+    const n = await addRateCount(subject, bucket, 1, now, DAY, { failClosed: network === "mainnet" });
+    return n <= limit ? "ok" : "limited";
   } catch (e) {
     return e instanceof SharedCountUnavailable ? "unavailable" : "limited";
   }

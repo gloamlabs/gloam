@@ -1,6 +1,7 @@
 /**
  * Self-test: the Solana relay counts a cash out that sets up the recipient's token
- * account as rent (5 a day per IP, 300 for everyone), however that address looks
+ * account apart from everything else (3 a day per private account, whatever IP it
+ * comes from, 3 per IP, 60 for everyone), however that address looks
  * first (30 November sweep). Lamports sent to the address beforehand make a bare
  * system account there, and the token program still takes the rest of the rent
  * from the relay, so only an account already set up as a token account (a token
@@ -92,7 +93,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
 }) as typeof fetch;
 
 const POOL = policy.SHIELDED_POOL_PROGRAM;
-async function cashOutWire(): Promise<string> {
+async function cashOutWire(from = owner): Promise<string> {
   // A cash out: the pool transact names the destination ATA (as a real withdrawal does), plus the
   // relay-funded CreateIdempotent for that same ATA. The relay reads the transact whole; a new salt makes each one another transaction.
   const transact = {
@@ -100,7 +101,7 @@ async function cashOutWire(): Promise<string> {
     data: transactData({ attested: true, salt: crypto.getRandomValues(new Uint8Array(16)) }),
     accounts: [
       { address: relayer.address, role: AccountRole.WRITABLE_SIGNER },
-      { address: owner.address, role: AccountRole.READONLY_SIGNER, signer: owner },
+      { address: from.address, role: AccountRole.READONLY_SIGNER, signer: from },
       { address: ata, role: AccountRole.WRITABLE },
     ],
   };
@@ -127,9 +128,9 @@ async function cashOutWire(): Promise<string> {
   return Buffer.from(getTransactionEncoder().encode(tx as never)).toString("base64");
 }
 
-const IP = "198.51.100.77";
-const post = async () => {
-  const res = await route.POST(new Request("http://localhost/api/solana/relay", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": IP }, body: JSON.stringify({ tx: await cashOutWire() }) }));
+let IP = "198.51.100.77";
+const post = async (from = owner) => {
+  const res = await route.POST(new Request("http://localhost/api/solana/relay", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": IP }, body: JSON.stringify({ tx: await cashOutWire(from) }) }));
   return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: { code: string } } };
 };
 
@@ -142,7 +143,9 @@ const post = async () => {
   console.log("policy: cash out with relay-funded CreateIdempotent accepted, ataAccounts =", v.ok ? v.ataAccounts : null);
 }
 
-// 1. Honest classification: ATA missing -> rent bucket, 5 per IP per day.
+assert.equal((policy.checkSponsoredTransaction(new Uint8Array(Buffer.from(await cashOutWire(), "base64")), relayer.address) as { signer?: string }).signer, owner.address, "and signer names the private account");
+
+// 1. Honest classification: ATA missing -> counted as a token account opened, 3 a day.
 const t0 = Date.UTC(2026, 10, 30, 1, 0, 0);
 let t = t0;
 server.ringsRelayClock.now = () => t;
@@ -152,7 +155,7 @@ for (let i = 0; i < 7; i++) {
   rentRuns.push((await post()).status);
 }
 console.log("ATA missing (counted as rent), 7 cash outs from one IP:", rentRuns.join(","));
-assert.deepEqual(rentRuns, [200, 200, 200, 200, 200, 429, 429]);
+assert.deepEqual(rentRuns, [200, 200, 200, 429, 429, 429, 429]);
 
 // 2. Same IP, same day, rent budget used: the address pre-funded with lamports still counts as rent.
 ataState = "prefunded";
@@ -173,7 +176,7 @@ for (let i = 0; i < 3; i++) {
 }
 console.log("token account already there, same IP:", tokenRuns.join(","));
 assert.deepEqual(tokenRuns, [200, 200, 200], "an existing token account costs no rent");
-assert.equal(sent, 8, "the five rent cash outs and the three payments were sent, nothing else");
+assert.equal(sent, 6, "the three rent cash outs and the three payments were sent, nothing else");
 
 // 4. The wallet named for the token account is itself a token account, or a program: refused, nothing
 // sent (the money would land in a token account no one can sign for). Solana not answering: refused too.
@@ -189,7 +192,7 @@ for (const [state, status, code] of [
   assert.equal(r.status, status);
   assert.equal(r.body.error?.code, code);
 }
-assert.equal(sent, 8, "none of them was sent");
+assert.equal(sent, 6, "none of them was sent");
 holderState = "missing";
 t += 61_000;
 assert.equal((await post()).status, 200, "a wallet with nothing at it yet still goes");
@@ -248,4 +251,40 @@ holderState = "missing";
 t += 61_000;
 assert.equal((await postSol()).status, 200, "a SOL cash out to a wallet with nothing at it yet goes");
 assert.equal(sent, sentBefore + 1);
+// 6. One private account keeps its share whatever IP it comes from, and all of them together stop at
+// the day's total: payments, cash outs to a wallet set up already and registrations go on.
+{
+  ataState = "missing";
+  t = t0 + 86_400_000;
+  const before = sent;
+  const l = server.RINGS_RELAY_LIMITS.tokenAccount;
+  const from = async (ip: string, who = owner) => {
+    IP = ip;
+    t += 61_000;
+    return (await post(who)).status;
+  };
+  const moving: number[] = [];
+  for (let i = 0; i < 6; i++) moving.push(await from(`203.0.113.${i + 1}`));
+  assert.deepEqual(moving, [200, 200, 200, 429, 429, 429], "one account, a new IP each time: three a day");
+  const many: number[] = [];
+  for (let i = 0; i < l.allPerDay; i++) many.push(await from(`198.18.0.${i + 1}`, await generateKeyPairSigner()));
+  assert.equal(many.filter((x) => x === 200).length, l.allPerDay - 3, "a new account and a new IP each time: the day's total, and the refused ones above used none of it");
+  assert.equal(many.at(-1), 429);
+  assert.equal(sent - before, l.allPerDay);
+  const again = await from("198.18.1.1", await generateKeyPairSigner());
+  assert.equal(again, 429);
+  ataState = "token";
+  assert.equal(await from("198.18.1.2"), 200, "a wallet that holds the coin already is still paid");
+  const reg = new Request("http://localhost/api/solana/relay", { headers: { "x-forwarded-for": "198.18.1.3" } });
+  assert.equal(await server.ringsRelayRate(reg, "rent", t), "ok", "and an account can still be opened");
+  ataState = "missing";
+  t += 86_400_000;
+  assert.equal(await from("198.18.1.4"), 200, "the next day starts again");
+  const nodeEnv = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  assert.equal(await server.ringsTokenAccountRate(owner.address, t, "mainnet"), "unavailable", "mainnet without the shared count: none");
+  env.NODE_ENV = nodeEnv;
+  console.log("one account over many IPs:", moving.join(","), "| many accounts over many IPs:", many.filter((x) => x === 200).length, "of", many.length);
+}
+
 console.log("solana relay rent: ok (no request left the process)");
