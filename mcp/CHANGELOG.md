@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.19.1 (31 December 2026)
+
+Built with `@gloamtrade/sdk` 0.18.0.
 
 - **Starknet is live on Gloam**, and the server says so now. `gloam_info`, `gloam_privacy_status`, the tool list and the README still called it not open. The `gloam_starknet_*` tools already worked: they read the relay before each move, and answer `"status": "not_open"` only while it is switched off.
 - **`gloam_verify_payment` matches an earlier sweep on its own network and vault.** A payment is now known by its network, its vault and its note, and an earlier sweep also has to be for the same asset and amount. The same goes for the once-only serving record, the one-verify-at-a-time claim, the record of an MPP pull transfer and the age check of an x402 payment. Note stores from earlier versions work as they are.

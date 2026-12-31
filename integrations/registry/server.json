@@ -3,7 +3,7 @@
   "name": "trade.gloam/gloam",
   "title": "Gloam",
   "description": "Private stablecoin payments for people and AI agents on mainnet, hosted or local with limits.",
-  "version": "1.15.0",
+  "version": "1.15.1",
   "websiteUrl": "https://gloam.trade/docs/agents",
   "repository": {
     "url": "https://github.com/gloamlabs/gloam",
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@gloamtrade/mcp",
-      "version": "0.19.0",
+      "version": "0.19.1",
       "transport": {
         "type": "stdio"
       },
