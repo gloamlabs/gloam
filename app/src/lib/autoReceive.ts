@@ -155,17 +155,24 @@ export function receivedLabel(net: Pick<GloamNetwork, "chainId" | "primaryAsset"
 
 /**
  * The note id of a payment that landed here: the same for every tab and pass,
- * from its commitment, so two saves of one payment are one note.
+ * from its vault and commitment, so two saves of one payment are one note. The
+ * payer makes a payment's secret, so its commitment alone names it on one
+ * network only: the same one can be paid in on another.
  */
-export function receivedNoteId(commitment: string): string {
-  return `${CLAIM_PREFIX}rx-${commitment.toLowerCase()}`;
+export function receivedNoteId(vault: { chainId: number; pool: string }, commitment: string): string {
+  return `${CLAIM_PREFIX}rx-${vault.chainId}-${vault.pool.toLowerCase()}-${commitment.toLowerCase()}`;
 }
 
-/** Whether a note here came from this payment: a secure or split of it, made in this browser or restored from a backup. */
-function movedFromHere(commitment: Hex, nullifier: Hex): boolean {
-  const id = receivedNoteId(commitment);
+/** The id payments were saved under before 31 December 2026: notes here, and what they were moved to, still name it. */
+const oldReceivedNoteId = (commitment: string) => `${CLAIM_PREFIX}rx-${commitment.toLowerCase()}`;
+
+/** Whether a note here came from this payment: a secure or split of it, made in this browser or restored from a backup. A move stays on its network. */
+function movedFromHere(vault: { chainId: number; pool: string }, commitment: Hex, nullifier: Hex): boolean {
+  const ids = [receivedNoteId(vault, commitment), oldReceivedNoteId(commitment)];
   const spend = nullifier.toLowerCase();
-  return getAllNotes().some((n) => n.sweptFrom != null && (n.sweptFrom.id === id || n.sweptFrom.nullifier.toLowerCase() === spend));
+  return getAllNotes().some(
+    (n) => n.chainId === vault.chainId && n.sweptFrom != null && (ids.includes(n.sweptFrom.id) || n.sweptFrom.nullifier.toLowerCase() === spend)
+  );
 }
 
 function readCursor(key: string): bigint | null {
@@ -266,7 +273,7 @@ export async function receiveWaitingPayments(
         continue;
       }
       if (vault.isSpent(nullifier)) {
-        if (readBefore && cursor != null && m.blockNumber != null && m.blockNumber > cursor && !movedFromHere(commitment, nullifier)) {
+        if (readBefore && cursor != null && m.blockNumber != null && m.blockNumber > cursor && !movedFromHere({ chainId: net.chainId, pool }, commitment, nullifier)) {
           movedBack.push({ chainId: net.chainId, pool, asset: pack.asset, amountWei: pack.amountWei, ...(pack.note ? { note: pack.note } : {}) });
         }
         continue;
@@ -313,7 +320,7 @@ export async function receiveWaitingPayments(
       keepStorage();
       await saveLocalNotes(fresh.map(({ local }) => ({
         ...local,
-        id: receivedNoteId(local.commitment),
+        id: receivedNoteId(local, local.commitment),
         leafIndex: tree?.indexByCommitment.get(local.commitment.toLowerCase()),
         unfunded: false,
       })));
@@ -331,7 +338,7 @@ export async function receiveWaitingPayments(
         networkKey: net.key,
         asset: f.local.asset,
         amountWei: f.local.amountWei,
-        noteId: receivedNoteId(f.local.commitment),
+        noteId: receivedNoteId(f.local, f.local.commitment),
         ...(f.part ? { part: f.part } : {}),
       }))
     );
