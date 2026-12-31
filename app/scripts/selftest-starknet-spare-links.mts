@@ -367,7 +367,7 @@ function chainSide() {
     async save() {},
     async prove(payments) {
       proven.push(payments);
-      return { count: payments.length, spends: ["0xa"], change: ["0xc"], provedAt: 1, fee: 0n, payload: null };
+      return { count: payments.length, spends: ["0xa"], change: ["0xc"], changeAmounts: ["1"], pays: payments.map((p) => [p.address, p.amount.toString()]), provedAt: 1, fee: 0n, payload: null };
     },
     async send() {
       return "0xabc";

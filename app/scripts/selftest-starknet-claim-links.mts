@@ -302,7 +302,7 @@ function linkHarness(opts: { saveFailsAt?: number; openFails?: boolean } = {}) {
     async prove(payments) {
       for (const p of payments) if (p.link) ok(kept.find((k) => k.address === p.address)?.open, "a link is open before the proof that pays it");
       const links = BigInt(payments.filter((p) => p.link).length);
-      return { count: payments.length, spends: [`0xa${n}`], change: [`0xc${n}`], provedAt: 1, fee: (ONE / 4n) * (1n + 2n * links), payload: payments };
+      return { count: payments.length, spends: [`0xa${n}`], change: [`0xc${n}`], changeAmounts: ["1"], pays: payments.map((p) => [p.address, p.amount.toString()]), provedAt: 1, fee: (ONE / 4n) * (1n + 2n * links), payload: payments };
     },
     async send(p) {
       for (const x of p.payload as { address: string; amount: bigint }[]) ledger.set(x.address, (ledger.get(x.address) ?? 0n) + x.amount);

@@ -33,10 +33,12 @@
  *    open and for its later claim paid in that proof too.
  *  - Resume without paying twice: before a proof goes to the relay, the run is
  *    saved with the notes it spends and the block it was proven at. A proof
- *    found in flight on resume is settled first: by its transaction when the
- *    run has its hash, else by whether its notes were spent. Only once it can
- *    no longer land (the pool takes a proof for proof_validity_blocks after
- *    its block) with its notes unspent is it proven again.
+ *    found in flight on resume is settled first (lib/starknetPrivacy/settle):
+ *    by its transaction when the run has its hash, else by whether its notes
+ *    were spent and, when they were, whether the account's history says these
+ *    people were paid. It is proven again only once it can never land: the
+ *    pool takes a proof for proof_validity_blocks after its block, and never
+ *    one whose place another payment took.
  */
 import { readAmountText } from "@/lib/amountText";
 import type { StarknetNetwork, StarknetToken } from "./config";
@@ -426,6 +428,10 @@ export type Inflight = {
   spends: string[];
   /** Hex ids of the change notes it makes (none when it spends exactly). */
   change: string[];
+  /** What each of those holds (base units), in the same order. Runs kept before 31 December 2026 have neither this nor `pays`. */
+  changeAmounts?: string[];
+  /** Who it pays and what each gets on chain (base units; a claim link's includes its claim's fee). */
+  pays?: [string, string][];
   /** The block it was proven at: the pool takes it until that plus its validity window. */
   provedAt: number;
   txHash?: string;
@@ -553,6 +559,8 @@ export type Proven = {
   count: number;
   spends: string[];
   change: string[];
+  changeAmounts: string[];
+  pays: [string, string][];
   provedAt: number;
   /** Gloam's fee it pays (base units), with what it pays for its links' opens and claims. */
   fee: bigint;
@@ -566,9 +574,9 @@ export type InflightResult =
   | { state: "failed"; message: string }
   /** It may still land: check again shortly. */
   | { state: "pending" }
-  /** Past its validity window with its notes unspent: it never landed and never will. */
+  /** It never landed and never will: past its validity window with its notes unspent, or another payment took its place. */
   | { state: "dropped" }
-  /** Can't tell (its notes are gone, but nothing ties that to this proof). */
+  /** Can't tell (its notes are gone, and nothing says these people were paid). Never sent again. */
   | { state: "unknown" };
 
 export type PayrollDeps = {
@@ -654,7 +662,7 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
       checkingSince ??= deps.now();
       let r: InflightResult;
       try {
-        r = await deps.resolve(f);
+        r = await deps.resolve(f.pays ? f : { ...f, ...paidBy(run, f) });
       } catch (e) {
         return pause(deps.message(e));
       }
@@ -750,7 +758,7 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
     setRows(run, idx.slice(count), { status: "queued" });
 
     // Saved before it is sent: a tab closed from here on resumes by checking it.
-    run.inflight = { rows: inProof, spends: proven.spends, change: proven.change, provedAt: proven.provedAt, at: deps.now() };
+    run.inflight = { rows: inProof, spends: proven.spends, change: proven.change, changeAmounts: proven.changeAmounts, pays: proven.pays, provedAt: proven.provedAt, at: deps.now() };
     setRows(run, inProof, { status: "sending", reason: undefined });
     try {
       await changed(true);
@@ -802,32 +810,10 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
   }
 }
 
-/**
- * Where a proof in flight stands, from what Starknet says now: its
- * transaction's receipt (when the run has its hash), whether the notes it
- * spends are still unspent, whether its change notes exist, and how far the
- * chain is past its block. Pure, so the self-test holds every case.
- */
-export function settleInflight(f: Pick<Inflight, "txHash" | "spends" | "change" | "provedAt">, now: {
-  /** The transaction's receipt: null when the node doesn't know it (yet). */
-  receipt: { status: "succeeded" | "reverted"; reason?: string } | null;
-  /** Ids of this account's unspent notes now. */
-  unspent: ReadonlySet<string>;
-  head: number;
-  /** The pool's proof_validity_blocks. */
-  validity: number;
-}): InflightResult {
-  if (now.receipt?.status === "succeeded") return { state: "landed", ...(f.txHash ? { txHash: f.txHash } : {}) };
-  if (now.receipt?.status === "reverted") return { state: "failed", message: `Starknet reverted it${now.receipt.reason ? `: ${now.receipt.reason.slice(0, 120)}` : "."}` };
-  const gone = f.spends.some((id) => !now.unspent.has(id));
-  if (gone) {
-    // Its notes were spent: by this proof when its change is there (or it made none and the hash is known).
-    if (f.change.length ? f.change.some((id) => now.unspent.has(id)) : false) return { state: "landed" };
-    return f.txHash ? { state: "pending" } : { state: "unknown" };
-  }
-  // Nothing spent yet: it can still land until the pool's window closes (one block of margin).
-  if (now.head > f.provedAt + now.validity + 1) return { state: "dropped" };
-  return { state: "pending" };
+/** Who a proof kept without `pays` pays, from its rows. Not with a claim link in it: what its claim's fee was then isn't kept. */
+function paidBy(run: PayrollRun, f: Inflight): Pick<Inflight, "pays"> {
+  const rows = f.rows.map((i) => run.rows[i]!);
+  return rows.some((r) => r.link) ? {} : { pays: rows.map((r) => [r.address, r.amount]) };
 }
 
 // ------------------------------------------------------------------ results
@@ -922,6 +908,9 @@ export function isRun(v: unknown): v is PayrollRun {
         f.spends.every((s) => typeof s === "string" && HEX.test(s)) &&
         Array.isArray(f.change) &&
         f.change.every((s) => typeof s === "string" && HEX.test(s)) &&
+        (f.changeAmounts === undefined || (Array.isArray(f.changeAmounts) && f.changeAmounts.length === f.change.length && f.changeAmounts.every((a) => typeof a === "string" && /^\d+$/.test(a)))) &&
+        (f.pays === undefined ||
+          (Array.isArray(f.pays) && f.pays.every((p) => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && HEX.test(p[0]) && typeof p[1] === "string" && /^\d+$/.test(p[1])))) &&
         Number.isSafeInteger(f.provedAt)))
   );
 }

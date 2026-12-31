@@ -56,14 +56,17 @@ export async function openHistory(input: {
   viewingKey: bigint;
   feeRecipients: readonly string[];
   pageSize?: number;
+  /** Read it as it was at this block. An index that hasn't got there fails. The newest it has, otherwise. */
+  at?: number;
 }): Promise<StarknetHistoryReader> {
   const me = BigInt(input.address);
   const vk = input.viewingKey;
   const fees = input.feeRecipients.map((a) => BigInt(a));
   const size = input.pageSize ?? HISTORY_PAGE;
+  const at: BlockIdentifier = input.at ?? "latest";
   const [notes, channels] = await Promise.all([
-    input.source.discoverNotes(me, vk, { blockIdentifier: "latest" }),
-    input.source.discoverChannels(me, vk, "all", { blockIdentifier: "latest" }),
+    input.source.discoverNotes(me, vk, { blockIdentifier: at }),
+    input.source.discoverChannels(me, vk, "all", { blockIdentifier: at }),
   ]);
   const notesCursor = notes.cursor as never;
   const channelCursor = { channels: channels.channels } as never;
@@ -78,7 +81,7 @@ export async function openHistory(input: {
     const p = await input.source.fetchHistory(me, notesCursor, channelCursor, {
       maxTransactions: size,
       // The first page pins the block; later ones read at it, from where the last one stopped.
-      blockIdentifier: blockRef ?? "latest",
+      blockIdentifier: blockRef ?? at,
       ...(cursor ? { historyCursor: cursor as never } : {}),
     });
     const stuck = p.transactions.length === 0 && cursor !== undefined && sameCursor(cursor, p.cursor);

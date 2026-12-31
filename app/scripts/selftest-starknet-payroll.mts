@@ -16,7 +16,8 @@
  *    that timed out, a revert, past its window, can't tell). Nobody is ever
  *    paid twice, and the run is always saved with its proof in flight before
  *    that proof is sent;
- *  - settleInflight case by case, the results CSV (formula cells defused),
+ *  - Where a proof stands (lib/starknetPrivacy/settle), case by case, the page's
+ *    own reads for it, the results CSV (formula cells defused),
  *    isRun, and the sealed store (wrong key, damaged list, open runs kept).
  *
  * No network. Run from app/:  ../mcp/node_modules/.bin/tsx scripts/selftest-starknet-payroll.mts
@@ -37,12 +38,14 @@ env.NEXT_PUBLIC_STARKNET_NETWORK = "devnet";
 
 const P = await import("../src/lib/starknetPrivacy/payroll");
 const S = await import("../src/lib/starknetPrivacy/payrollStore");
+const Z = await import("../src/lib/starknetPrivacy/settle");
 const { fitCount } = await import("../src/lib/starknetPrivacy/payrollSession");
 const { MAX_ACTIONS } = await import("../src/lib/starknetPrivacy/relayPolicy");
 type PayrollRun = import("../src/lib/starknetPrivacy/payroll").PayrollRun;
 type Inflight = import("../src/lib/starknetPrivacy/payroll").Inflight;
 type Proven = import("../src/lib/starknetPrivacy/payroll").Proven;
 type Reach = import("../src/lib/starknetPrivacy/payroll").Reach;
+type HistoryTx = import("../src/lib/starknetPrivacy/activity").HistoryTx;
 
 let checks = 0;
 let savedBeforeSend = 0;
@@ -213,7 +216,7 @@ const ONE = 1_000_000n;
     try {
       await fake({}, false, async () => {
         throw e;
-      }).deps.send({ count: 1, spends: [], change: [], provedAt: 1, fee: 0n, payload: { callAndProof: { call: { contractAddress: "0x1", entrypoint: "apply_actions", calldata: [] }, proof: { proofFacts: [], data: "" } } } });
+      }).deps.send({ count: 1, spends: [], change: [], changeAmounts: [], pays: [], provedAt: 1, fee: 0n, payload: { callAndProof: { call: { contractAddress: "0x1", entrypoint: "apply_actions", calldata: [] }, proof: { proofFacts: [], data: "" } } } });
     } catch (x) {
       return x as { status: number; code: string; message: string; maybeSent: boolean };
     }
@@ -228,7 +231,7 @@ const ONE = 1_000_000n;
 
 // ------------------------------------------------------------------ the engine
 
-type Build = { id: number; spends: string[]; change: string[]; provedAt: number; payments: { address: string; amount: bigint }[]; landed: boolean; reverted: boolean; hash: string };
+type Build = { id: number; spends: string[]; change: string[]; changeAmounts: string[]; pays: [string, string][]; block: number | null; provedAt: number; payments: { address: string; amount: bigint }[]; landed: boolean; reverted: boolean; hash: string };
 type SendMode = "ok" | "429" | "422" | "lost-landed" | "lost-not-sent" | "hang-landed" | "hang-not-sent";
 type ConfirmMode = "ok" | "timeout" | "reverted";
 
@@ -236,14 +239,28 @@ function fakeChain(validity = 12) {
   const builds: Build[] = [];
   const ledger = new Map<string, bigint>();
   const sends: number[] = [];
-  const unspent = new Set<string>(["0xa0"]);
+  const START = 1_000_000_000_000n;
+  const unspent = new Map<string, string>([["0xa0", START.toString()]]);
+  /** What the account's history gives, newest first: payments to the same account in one transaction added up, as the SDK does. */
+  const history: HistoryTx[] = [];
   let current = "0xa0";
+  let place = 0;
   let head = 1_000;
+  const wrote = (hash: string, pays: readonly (readonly [string, string])[]) => {
+    const by = new Map<bigint, { amount: bigint; n: number }>();
+    for (const [to, amount] of pays) by.set(BigInt(to), { amount: (by.get(BigInt(to))?.amount ?? 0n) + BigInt(amount), n: (by.get(BigInt(to))?.n ?? 0) + 1 });
+    history.unshift({
+      blockNumber: head,
+      transactionHash: BigInt(hash),
+      actions: [{ type: "fee", toAddress: 5n, token: 0x1234n, amount: ONE / 4n } as never, ...[...by].map(([toAddress, x]) => ({ type: "transferSent" as const, toAddress, token: 0x1234n, amount: x.amount, noteCount: x.n }))],
+    });
+  };
   return {
     builds,
     ledger,
     sends,
     unspent,
+    history,
     validity,
     get head() {
       return head;
@@ -253,7 +270,10 @@ function fakeChain(validity = 12) {
     },
     build(payments: { address: string; amount: bigint }[], count: number): Build {
       const id = builds.length;
-      const b: Build = { id, spends: [current], change: [`0xc${id.toString(16)}`], provedAt: head - 10, payments: payments.slice(0, count), landed: false, reverted: false, hash: `0x7${id.toString(16)}` };
+      const paying = payments.slice(0, count);
+      const left = BigInt(unspent.get(current)!) - paying.reduce((t, p) => t + p.amount, 0n) - ONE / 4n;
+      // A change note's name comes from its place: the next one, whatever makes it.
+      const b: Build = { id, spends: [current], change: [`0xc${place.toString(16)}`], changeAmounts: [left.toString()], pays: paying.map((p) => [p.address, p.amount.toString()]), block: null, provedAt: head - 10, payments: paying, landed: false, reverted: false, hash: `0x7${id.toString(16)}` };
       builds.push(b);
       return b;
     },
@@ -262,16 +282,24 @@ function fakeChain(validity = 12) {
       if (!b.spends.every((s) => unspent.has(s))) throw new Error(`proof ${b.id} spends a spent note`);
       b.landed = true;
       for (const s of b.spends) unspent.delete(s);
-      for (const c of b.change) unspent.add(c);
+      if (b.change[0] !== `0xc${place.toString(16)}`) throw new Error(`proof ${b.id} writes where a note already is`);
+      b.change.forEach((c, i) => unspent.set(c, b.changeAmounts[i]!));
+      place++;
       current = b.change[0]!;
       for (const p of b.payments) ledger.set(p.address, (ledger.get(p.address) ?? 0n) + p.amount);
       head += 1;
+      b.block = head;
+      wrote(b.hash, b.pays);
     },
-    /** Another tab spends the current note (a Vault payment). */
-    spendElsewhere() {
+    /** Another device pays someone from the current note: its change takes the next place, so it has the name ours would have had. */
+    spendElsewhere(to = "0xbeef", amount = ONE, left?: string) {
+      const held = BigInt(unspent.get(current)!);
       unspent.delete(current);
-      current = "0xe0";
-      unspent.add(current);
+      current = `0xc${place.toString(16)}`;
+      place++;
+      unspent.set(current, left ?? (held - amount - ONE / 4n).toString());
+      head += 1;
+      wrote("0xe1e", [[to, amount.toString()]]);
     },
   };
 }
@@ -284,6 +312,8 @@ type Scenario = {
   saveFailsAt?: number;
   stopAfterSends?: number;
   proveError?: Error;
+  /** The network has no history to ask (devnet, Sepolia). */
+  noHistory?: boolean;
 };
 
 function harness(chain: ReturnType<typeof fakeChain>, sc: Scenario = {}) {
@@ -306,7 +336,7 @@ function harness(chain: ReturnType<typeof fakeChain>, sc: Scenario = {}) {
       if (sc.proveError) throw sc.proveError;
       proofs++;
       const b = chain.build(payments, Math.min(payments.length, sc.fit ?? P.PAYROLL_PROOF_MAX));
-      return { count: b.payments.length, spends: b.spends, change: b.change, provedAt: b.provedAt, fee: ONE / 4n, payload: b.id } satisfies Proven;
+      return { count: b.payments.length, spends: b.spends, change: b.change, changeAmounts: b.changeAmounts, pays: b.pays, provedAt: b.provedAt, fee: ONE / 4n, payload: b.id } satisfies Proven;
     },
     async send(proven) {
       const b = chain.builds[proven.payload as number]!;
@@ -352,7 +382,9 @@ function harness(chain: ReturnType<typeof fakeChain>, sc: Scenario = {}) {
     async resolve(f: Inflight) {
       const b = chain.builds.find((x) => x.spends.join() === f.spends.join() && x.provedAt === f.provedAt)!;
       const receipt = f.txHash && b.landed ? { status: "succeeded" as const } : f.txHash && b.reverted ? { status: "reverted" as const } : null;
-      return P.settleInflight(f, { receipt, unspent: chain.unspent, head: chain.head, validity: chain.validity });
+      const reader = { txs: chain.history, done: true, more: async () => {} };
+      const paid = sc.noHistory ? ("none" as const) : f.pays && Z.wasSpent(f, chain.unspent) ? await Z.findPaid(reader, { token: "0x1234", pays: f.pays, after: f.provedAt }) : null;
+      return Z.settleInflight(f, { receipt, unspent: chain.unspent, at: chain.head, validity: chain.validity, paid });
     },
     message: (e) => (e instanceof Error ? e.message : String(e)),
     async sleep(ms) {
@@ -584,20 +616,91 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
   paidOnce(chain, again, "L");
 }
 
-// M. Can't tell: its notes are gone (another tab spent them), no change and no hash. Never sent again.
+/** A run closed just after its proof was handed over, as it is stored. */
+async function closedMidSend(chain: ReturnType<typeof fakeChain>, mode: SendMode, run = mkRun(4)) {
+  const h = harness(chain, { send: [mode] });
+  void P.runPayroll(run, h.deps);
+  await tick();
+  return JSON.parse(JSON.stringify(h.saved.at(-1)!)) as PayrollRun;
+}
+
+// M. Never sent, and another device paid someone from the same money: its change has the name ours would have had.
+// Nobody in the run was paid, so nobody is called paid, and it is made again.
 {
   const chain = fakeChain();
-  const h = harness(chain, { send: ["hang-not-sent"] });
-  void P.runPayroll(mkRun(4), h.deps);
-  await tick();
-  const stored = JSON.parse(JSON.stringify(h.saved.at(-1)!)) as PayrollRun;
+  const stored = await closedMidSend(chain, "hang-not-sent");
+  chain.spendElsewhere();
+  ok(chain.unspent.has(stored.inflight!.change[0]!), "M: the other payment's change has our change's name");
+  const out = await P.runPayroll(stored, harness(chain).deps);
+  eq(out.state, "done", "M: done");
+  eq([chain.builds.length, chain.builds[0]!.landed], [2, false], "M: made again, the first never landed");
+  paidOnce(chain, out, "M");
+  ok(out.rows.every((r) => r.txHash === "0x71"), "M: each row has the transaction that paid it");
+}
+
+// M2. The same, and its change holds exactly what ours would have: nothing says by what. Not paid, not called paid, never sent again.
+{
+  const chain = fakeChain();
+  const stored = await closedMidSend(chain, "hang-not-sent");
+  chain.spendElsewhere("0xbeef", ONE, stored.inflight!.changeAmounts![0]!);
+  const h = harness(chain);
+  const out = await P.runPayroll(stored, h.deps);
+  eq(out.state, "done", "M2: the run ends");
+  ok(out.rows.every((r) => r.status === "unknown" && r.reason === P.NOT_SURE), "M2: rows say it can't tell");
+  eq([chain.sends.length, chain.ledger.size], [1, 0], "M2: never sent again");
+  ok(chain.head > chain.builds[0]!.provedAt + chain.validity, "M2: said only once it could no longer land");
+  eq(P.runCounts(out).unknown, 4, "M2: counted as not sure");
+  ok(!P.runOpen(out), "M2: nothing left to pay");
+}
+
+// M3. Landed, and its change was spent since (another device): the history still says these people were paid.
+{
+  const chain = fakeChain();
+  const stored = await closedMidSend(chain, "hang-landed");
+  chain.spendElsewhere();
+  ok(!chain.unspent.has(stored.inflight!.change[0]!), "M3: its change is gone");
+  const out = await P.runPayroll(stored, harness(chain).deps);
+  eq([out.state, chain.sends.length], ["done", 1], "M3: not sent again");
+  ok(out.rows.every((r) => r.status === "paid" && r.txHash === "0x70"), "M3: paid, with its transaction");
+  paidOnce(chain, out, "M3");
+}
+
+// M4. One account on two lines: the history gives one total for it, and it is found all the same.
+{
+  const chain = fakeChain();
+  const twice = P.newRun({ id: "run-1", network: "devnet", owner: OWNER, token: "0x1234", rows: P.parseStarknetPayrollCsv(`name,address,amount\nA,${addr(10)},2\nB,${addr(11)},1\nA again,${addr(10)},3`, USDC).rows, now: 1 });
+  const stored = await closedMidSend(chain, "hang-landed", twice);
   chain.spendElsewhere();
   const out = await P.runPayroll(stored, harness(chain).deps);
-  eq(out.state, "done", "M: the run ends");
-  ok(out.rows.every((r) => r.status === "unknown" && r.reason === P.NOT_SURE), "M: rows say it can't tell");
-  eq(chain.sends.length, 1, "M: never sent again");
-  eq(P.runCounts(out).unknown, 4, "M: counted as not sure");
-  ok(!P.runOpen(out), "M: nothing left to pay");
+  eq([out.state, chain.sends.length, out.rows.map((r) => r.status)], ["done", 1, ["paid", "paid", "paid"]], "M4: both lines paid, once");
+  paidOnce(chain, out, "M4");
+}
+
+// M5. A run kept before proofs said who they pay: read from its rows, unless a claim link is in it.
+{
+  const old = (r: PayrollRun) => {
+    delete r.inflight!.pays;
+    delete r.inflight!.changeAmounts;
+    ok(P.isRun(r), "M5: a run kept before still reads");
+    return r;
+  };
+  const chain = fakeChain();
+  const out = await P.runPayroll(old(await closedMidSend(chain, "hang-landed")), harness(chain).deps);
+  eq([out.state, chain.sends.length], ["done", 1], "M5: found, not sent again");
+  paidOnce(chain, out, "M5");
+  const other = fakeChain();
+  const stored = old(await closedMidSend(other, "hang-landed"));
+  stored.rows[0]!.link = { id: "l", open: true };
+  const unsure = await P.runPayroll(stored, harness(other).deps);
+  eq([unsure.state, other.sends.length, P.runCounts(unsure).unknown], ["done", 1, 4], "M5: with a link in it nobody can tell, so it is never sent again");
+}
+
+// M6. A network with no history: its change is what there is to go by.
+{
+  const chain = fakeChain();
+  const out = await P.runPayroll(await closedMidSend(chain, "hang-landed"), harness(chain, { noHistory: true }).deps);
+  eq([out.state, chain.sends.length], ["done", 1], "M6: found by its change");
+  paidOnce(chain, out, "M6");
 }
 
 // N. Close a paused run: rows not paid stay unpaid; refused while a proof is in flight.
@@ -613,20 +716,159 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 
 ok(savedBeforeSend > 15, `every send went out with its proof saved in flight (${savedBeforeSend})`);
 
-// ------------------------------------------------------------------ settleInflight
+// ------------------------------------------------------------------ where a proof stands
 
 {
-  const f: Pick<Inflight, "spends" | "change" | "provedAt"> = { spends: ["0xa"], change: ["0xc"], provedAt: 100 };
-  const now = (over: Partial<Parameters<typeof P.settleInflight>[1]>) => ({ receipt: null, unspent: new Set(["0xa"]), head: 105, validity: 20, ...over });
-  eq(P.settleInflight({ ...f, txHash: "0x1" }, now({ receipt: { status: "succeeded" } })), { state: "landed", txHash: "0x1" }, "a receipt that succeeded: landed");
-  eq(P.settleInflight({ ...f, txHash: "0x1" }, now({ receipt: { status: "reverted", reason: "nullifier used" } })), { state: "failed", message: "Starknet reverted it: nullifier used" }, "reverted: failed");
-  eq(P.settleInflight(f, now({})), { state: "pending" }, "notes unspent inside the window: pending");
-  eq(P.settleInflight(f, now({ head: 121 })), { state: "pending" }, "one block of margin past the window");
-  eq(P.settleInflight(f, now({ head: 122 })), { state: "dropped" }, "past the window, notes unspent: dropped");
-  eq(P.settleInflight(f, now({ unspent: new Set(["0xc"]) })), { state: "landed" }, "notes spent and its change there: landed");
-  eq(P.settleInflight(f, now({ unspent: new Set(["0xe"]) })), { state: "unknown" }, "notes spent, no change, no hash: can't tell");
-  eq(P.settleInflight({ ...f, txHash: "0x1" }, now({ unspent: new Set(["0xe"]) })), { state: "pending" }, "notes spent, hash known but no receipt yet: wait for it");
-  eq(P.settleInflight({ ...f, change: [] }, now({ unspent: new Set() })), { state: "unknown" }, "an exact spend with no hash: can't tell");
+  const f: Pick<Inflight, "spends" | "change" | "changeAmounts" | "provedAt"> = { spends: ["0xa", "0xb"], change: ["0xc"], changeAmounts: ["50"], provedAt: 100 };
+  const m = (...x: [string, string][]) => new Map(x);
+  const both = m(["0xa", "1"], ["0xb", "2"]);
+  const END = 100 + 20 + Z.WINDOW_MARGIN;
+  const now = (over: Partial<Parameters<typeof Z.settleInflight>[1]>) => ({ receipt: null, unspent: both, at: 105, validity: 20, paid: null, ...over });
+  const at = Z.settleInflight;
+  eq(at({ ...f, txHash: "0x1" }, now({ receipt: { status: "succeeded" } })), { state: "landed", txHash: "0x1" }, "a receipt that succeeded: landed");
+  eq(at({ ...f, txHash: "0x1" }, now({ receipt: { status: "reverted", reason: "nullifier used" } })), { state: "failed", message: "Starknet reverted it: nullifier used" }, "reverted: failed");
+  eq(at(f, now({})), { state: "pending" }, "nothing spent inside the window: pending");
+  eq(at(f, now({ at: END })), { state: "pending" }, "a little past the window is still too soon");
+  eq(at(f, now({ at: END + 1 })), { state: "dropped" }, "past it, nothing spent: dropped");
+  const spent = m(["0xb", "2"], ["0xc", "50"]);
+  eq(at(f, now({ unspent: spent })), { state: "pending" }, "spent, with change of the right name and amount, and no such payment in the history: not called paid");
+  eq(at(f, now({ unspent: spent, at: END + 1 })), { state: "unknown" }, "and after the window: can't tell");
+  eq(at(f, now({ unspent: spent, paid: { txHash: "0x9" } })), { state: "landed", txHash: "0x9" }, "the history has the payment: landed, by its transaction");
+  eq(at(f, now({ unspent: m(["0xc", "51"]) })), { state: "dropped" }, "its change's place holds another amount: it never can land");
+  eq(at(f, now({ unspent: m(["0xc", "51"]), paid: { txHash: "0x9" } })), { state: "landed", txHash: "0x9" }, "unless these people were paid: never twice");
+  eq(at(f, now({ unspent: m(["0xc", "51"]), paid: "unread" })), { state: "pending" }, "a history not read far enough: asked again");
+  eq(at({ ...f, txHash: "0x1" }, now({ unspent: m(["0xe", "1"]), at: END + 1 })), { state: "unknown" }, "a hash Starknet never heard of doesn't wait for good");
+  eq(at({ ...f, spends: [] }, now({ at: END + 1 })), { state: "unknown" }, "a proof that never said what it spends is never cleared to go again");
+  eq(at({ ...f, changeAmounts: undefined }, now({ unspent: m(["0xc", "51"]), at: END + 1 })), { state: "unknown" }, "an old one, with no amounts kept: can't tell");
+  eq(at(f, now({ unspent: spent, paid: "none" })), { state: "landed" }, "no history on this network: its change says so");
+  eq(at(f, now({ unspent: m(["0xc", "51"]), paid: "none" })), { state: "dropped" }, "but not another payment's");
+  eq(at(f, now({ unspent: m(), paid: "none" })), { state: "unknown" }, "no change, no hash, no history: can't tell");
+  eq(at({ ...f, txHash: "0x1" }, now({ unspent: m(), paid: "none" })), { state: "pending" }, "with a hash: wait for it");
+
+  const T = "0x1234";
+  const tx = (blockNumber: number, sent: [string, bigint, bigint?][], hash = 7n): HistoryTx => ({
+    blockNumber,
+    transactionHash: hash,
+    actions: [{ type: "fee", toAddress: 5n, token: 0x1234n, amount: 1n } as never, ...sent.map(([to, amount, token]) => ({ type: "transferSent" as const, toAddress: BigInt(to), token: token ?? 0x1234n, amount, noteCount: 1 }))],
+  });
+  const pays: [string, string][] = [["0x1", "5"], ["0x2", "7"]];
+  ok(Z.paysThese(tx(1, [["0x02", 7n], ["0x1", 5n]]), T, pays), "the same people and amounts, in any order");
+  ok(Z.paysThese(tx(1, [["0x1", 12n]]), T, [["0x1", "5"], ["0x01", "7"]]), "one account on two lines: its total");
+  for (const [t, why] of [
+    [tx(1, [["0x1", 5n]]), "somebody missing"],
+    [tx(1, [["0x1", 5n], ["0x2", 8n]]), "another amount"],
+    [tx(1, [["0x1", 5n], ["0x2", 7n], ["0x3", 1n]]), "somebody else too"],
+    [tx(1, [["0x1", 5n], ["0x2", 7n, 0x99n]]), "another token"],
+    [tx(1, []), "nobody"],
+  ] as const) ok(!Z.paysThese(t, T, pays), `not these payments: ${why}`);
+  ok(!Z.paysThese(tx(1, []), T, []), "nobody to pay matches nothing");
+
+  const book = (all: HistoryTx[], size: number) => {
+    let n = size;
+    let reads = 1;
+    return { get txs() { return all.slice(0, n); }, get done() { return n >= all.length; }, more: async () => void ((n += size), reads++), get reads() { return reads; } };
+  };
+  const ours = tx(120, [["0x1", 5n], ["0x2", 7n]], 0xabn);
+  const noise = (from: number, n: number) => Array.from({ length: n }, (_x, i) => tx(from - i, [["0x9", 1n]], BigInt(1_000 + from - i)));
+  const q = { token: T, pays, after: 100 };
+  eq(await Z.findPaid(book([...noise(130, 5), ours, ...noise(110, 20)], 2), q), { txHash: "0xab" }, "found a few pages back");
+  const early = book([...noise(103, 6), { ...ours, blockNumber: 90 }], 2);
+  eq([await Z.findPaid(early, q), early.reads], [null, 2], "one from before the proof isn't it, and nothing past the proof's block is read");
+  eq(await Z.findPaid(book([...noise(103, 1), { ...ours, blockNumber: 100 }], 5), q), null, "nor when it is on a page that was read");
+  eq(await Z.findPaid(book(noise(130, 3), 10), q), null, "a short history read to its end: not there");
+  const long = book(noise(5_000, 400), 2);
+  eq([await Z.findPaid(long, q), long.reads], ["unread", Z.PAID_PAGES], "a long one: said to be unread, not absent");
+}
+
+// ------------------------------------------------------------------ the page's reads for it
+
+{
+  const { starknetPayrollDeps } = await import("../src/lib/starknetPrivacy/payrollSession");
+  const token = { symbol: "USDC", name: "USD Coin", address: "0x1234", decimals: 6 };
+  const f: Inflight = { rows: [0], spends: ["0xa"], change: ["0xc"], changeAmounts: ["50"], pays: [["0x1", "5"]], provedAt: 1_000, at: 1 };
+  const look = async (o: { head: number; notes: (at: unknown) => [string, bigint][]; kind?: "indexer" | "contract"; txs?: HistoryTx[]; history?: null; over?: Partial<Inflight>; receipt?: object }) => {
+    const asked: unknown[] = [];
+    const s = {
+      cfg: { discovery: { kind: o.kind ?? "indexer" }, pool: "0x99" },
+      provider: {
+        getBlockNumber: async () => o.head,
+        callContract: async () => ["0x1c2"],
+        getTransactionReceipt: async () => {
+          if (!o.receipt) throw new Error("Transaction hash not found");
+          return o.receipt;
+        },
+      },
+      transfers: {
+        discoverNotes: async (p: { blockIdentifier: unknown }) => {
+          asked.push(p.blockIdentifier);
+          return { notes: new Map([[token.address, o.notes(p.blockIdentifier).map(([id, amount]) => ({ id: BigInt(id), amount }))]]) };
+        },
+      },
+    };
+    const history = o.history === null ? null : async (at: number) => (asked.push(`history:${at}`), { txs: o.txs ?? [], done: true, more: async () => {} });
+    return { r: await starknetPayrollDeps(s as never, token, history).resolve({ ...f, ...o.over }), asked };
+  };
+  const paidTx: HistoryTx = { blockNumber: 1_020, transactionHash: 0xabn, actions: [{ type: "transferSent", toAddress: 1n, token: 0x1234n, amount: 5n, noteCount: 1 }] };
+  eq(await look({ head: 1_100, notes: () => [["0xa", 60n]] }), { r: { state: "pending" }, asked: [1_098] }, "read at a block by its number, and no history asked for while nothing was spent");
+  eq((await look({ head: 1_458, notes: () => [["0xa", 60n]] })).r, { state: "dropped" }, "dropped past the pool's own window (450) and the margin");
+  eq((await look({ head: 1_457, notes: () => [["0xa", 60n]] })).r, { state: "pending" }, "and not a block sooner");
+  // The index is behind: its latest still has the note, a read at the block fails. It was paid; saying dropped would pay twice.
+  eq(
+    (await look({ head: 9_000, notes: (at) => { if (at === "latest") return [["0xa", 60n]]; throw new Error("block not found"); } })).r,
+    { state: "pending" },
+    "an index that isn't there yet: asked again, never cleared to go again"
+  );
+  eq(await look({ head: 1_100, notes: () => [["0xc", 50n]], txs: [paidTx] }), { r: { state: "landed", txHash: "0xab" }, asked: [1_098, "history:1098"] }, "spent: the history at the same block says it was paid");
+  eq((await look({ head: 1_100, notes: () => [["0xc", 50n]] })).r, { state: "pending" }, "change of our change's name and amount isn't enough");
+  eq((await look({ head: 1_100, notes: () => [["0xc", 49n]] })).r, { state: "dropped" }, "another payment's change in its place");
+  eq((await look({ head: 9_000, notes: () => [["0xc", 50n]], over: { pays: undefined } })).r, { state: "unknown" }, "who it paid was never kept: can't tell");
+  eq((await look({ head: 1_001, notes: () => [["0xa", 60n]] })), { r: { state: "pending" }, asked: [] }, "a node behind the proof's block says nothing");
+  eq(await look({ head: 1_100, kind: "contract", history: null, notes: () => [["0xc", 50n]] }), { r: { state: "landed" }, asked: ["latest"] }, "a pool read directly: its latest state, and its change");
+  eq((await look({ head: 1, notes: () => [], over: { txHash: "0x7" }, receipt: { finality_status: "ACCEPTED_ON_L2", execution_status: "SUCCEEDED" } })), { r: { state: "landed", txHash: "0x7" }, asked: [] }, "a receipt settles it without another read");
+}
+
+// ------------------------------------------------------------------ what a proof writes down before it is sent
+
+{
+  const { starknetPayrollDeps } = await import("../src/lib/starknetPrivacy/payrollSession");
+  const { CallData, CairoCustomEnum, CairoOption, CairoOptionVariant } = await import("starknet");
+  const { PrivacyPoolABI } = await import("@starkware-libs/starknet-privacy-sdk/abi");
+  const calldata = new CallData(PrivacyPoolABI as never).compile("apply_actions", {
+    actions: [new CairoCustomEnum({ WriteOnce: { storage_address: "0x77", value: ["0x1", "0x2"] } })],
+    screening: new CairoOption(CairoOptionVariant.None),
+  });
+  const token = { symbol: "USDC", name: "USD Coin", address: "0x1234", decimals: 6 };
+  const notes = (...x: [bigint, bigint][]) => ({ notes: new Map([[token.address, x.map(([id, amount]) => ({ id, amount }))]]) });
+  const prove = (after: ReturnType<typeof notes>) => {
+    const sent: { recipient: string; amount: bigint }[][] = [];
+    const tb = {
+      with: () => tb,
+      transfer: (...p: { recipient: string; amount: bigint }[]) => (sent.push(p), tb),
+      withdraw: () => tb,
+      surplusTo: () => tb,
+      simulate: async () => ({ callAndProof: { call: { contractAddress: "0x99", entrypoint: "apply_actions", calldata } } }),
+      execute: async () => ({ registry: after }),
+    };
+    const s = {
+      cfg: { discovery: { kind: "indexer" }, pool: "0x99" },
+      address: OWNER,
+      relayInfo: { on: true, funded: true, relayer: "0x5", moves: "on" },
+      refreshRelay: async () => false,
+      settle: async () => 900,
+      feeFor: () => ({ recipient: "0x5", amount: 25n }),
+      transfers: { build: () => tb, discoverNotes: async () => notes([10n, 60n], [11n, 40n], [12n, 9n]) },
+    };
+    const people = [{ address: addr(1), amount: 5n }, { address: addr(2), amount: 7n, link: true }, { address: addr(1), amount: 3n }];
+    return { made: starknetPayrollDeps(s as never, token).prove(people, () => {}), sent };
+  };
+  const { made, sent } = prove(notes([12n, 9n], [13n, 10n]));
+  const p = await made;
+  eq([p.count, p.provedAt, p.fee], [3, 900, 75n], "three people, at the settled block, one fee and two for the link");
+  eq([p.spends, p.change, p.changeAmounts], [["0xa", "0xb"], ["0xd"], ["10"]], "the notes it spends, and its change with what it holds");
+  eq(p.pays, sent.at(-1)!.map((x) => [x.recipient, x.amount.toString()] as [string, string]), "who it pays is what the proof was made with");
+  eq(p.pays.map(([, amount]) => amount), ["5", "32", "3"], "a link with its claim's fee, one account's two lines both there");
+  await assert.rejects(prove(notes([10n, 60n], [11n, 40n], [12n, 9n])).made, /couldn't be checked before sending/, "a proof that doesn't say what it spends is never sent");
+  checks++;
 }
 
 // ------------------------------------------------------------------ results and storage
@@ -644,6 +886,10 @@ ok(savedBeforeSend > 15, `every send went out with its proof saved in flight (${
   ok(!P.isRun({ ...run, v: 2 }), "another version doesn't");
   ok(!P.isRun({ ...run, inflight: { rows: [5], spends: [], change: [], provedAt: 1, at: 1 } }), "an in-flight row out of range doesn't");
   ok(!P.isRun({ ...run, inflight: { rows: [0], spends: ["nope"], change: [], provedAt: 1, at: 1 } }), "a bad note id doesn't");
+  const fly = { rows: [0], spends: ["0x1"], change: ["0x2"], provedAt: 1, at: 1 };
+  ok(P.isRun({ ...run, inflight: { ...fly, changeAmounts: ["5"], pays: [["0x1", "5"]] } }), "one in flight that says who it pays reads back");
+  ok(!P.isRun({ ...run, inflight: { ...fly, changeAmounts: [] } }), "change without its amount doesn't");
+  ok(!P.isRun({ ...run, inflight: { ...fly, pays: [["0x1", "-5"]] } }), "a bad amount doesn't");
   ok(!P.isRun({ ...run, feesPaid: "-1" }), "a bad fee total doesn't");
 
   const mem = new Map<string, string>();
