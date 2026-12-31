@@ -421,7 +421,7 @@ GLOAM_LIMITS_FILE=./limits.json`}</code>
           <strong>One payment spends one note,</strong> so the most it can be is <code>largestPayment</code>.
         </li>
         <li>
-          <strong>Version 0.5.0 uses Gloam&apos;s original vaults,</strong> not the post-quantum ones. On Robinhood Chain,
+          <strong>Versions up to 0.5.1 use Gloam&apos;s original vaults,</strong> not the post-quantum ones. On Robinhood Chain,
           Base and Tempo their address is <code className="break-all">0x39e28cde55cab798874746ac52cb4b5cc99a0194</code>.
         </li>
         <li>

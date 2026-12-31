@@ -1,10 +1,10 @@
 {
   "name": "@gloamtrade/mcp",
   "mcpName": "trade.gloam/gloam",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "private": false,
   "type": "module",
-  "description": "Gloam MCP server: private stablecoin payments for AI agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium, BNB Chain and Solana, live on mainnet, with Starknet and Stellar ready for when they open, under spending limits the agent cannot lift.",
+  "description": "Gloam MCP server: private stablecoin payments for AI agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium, BNB Chain, Solana and Starknet, live on mainnet, with Stellar ready for when it opens, under spending limits the agent cannot lift.",
   "license": "MIT",
   "homepage": "https://gloam.trade/docs/agents",
   "repository": {
