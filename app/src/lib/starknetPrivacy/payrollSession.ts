@@ -24,17 +24,20 @@ import { SetupRequirement } from "@starkware-libs/starknet-privacy-sdk";
 import { num, type Call } from "starknet";
 import { payMany, simulatePayMany } from "./actions";
 import type { StarknetToken } from "./config";
-import { PAYROLL_PROOF_MAX, settleInflight, type Inflight, type PayrollDeps, type Proven, type Reach, type RelayRefusal } from "./payroll";
+import type { StarknetHistoryReader } from "./activityHistory";
+import { PAYROLL_PROOF_MAX, type Inflight, type PayrollDeps, type Proven, type Reach, type RelayRefusal } from "./payroll";
 import { MAX_ACTIONS, decodeApply } from "./relayPolicy";
-import { StarknetRelayError, waitText, type StarknetSession } from "./session";
+import { StarknetRelayError, readAgainOnStall, waitText, type StarknetSession } from "./session";
+import { READ_BEHIND, findPaid, settleInflight, wasSpent, type Paid } from "./settle";
 
 /** Relay answers that sent nothing and can pass the next time (the session's own list). */
 const RESEND_SAME_PROOF = new Set(["relay_busy", "upstream_unavailable"]);
 
 type Executed = Awaited<ReturnType<typeof payMany>>;
-type NoteLike = { id: unknown };
+type NoteLike = { id: unknown; amount: unknown };
 
-const noteIds = (notes: readonly NoteLike[] | undefined): string[] => (notes ?? []).map((n) => num.toHex(BigInt(n.id as bigint | string)));
+/** Notes as name to amount. */
+const noteMap = (notes: readonly NoteLike[] | undefined): Map<string, string> => new Map((notes ?? []).map((n) => [num.toHex(BigInt(n.id as bigint | string)), String(n.amount)]));
 
 /** Server actions a payment call carries (its apply_actions calldata decoded), or null when it doesn't decode. */
 export function serverActionCount(call: Call): number | null {
@@ -96,7 +99,8 @@ export async function payrollReach(s: StarknetSession, token: StarknetToken, add
   return out;
 }
 
-export function starknetPayrollDeps(s: StarknetSession, token: StarknetToken): Pick<PayrollDeps, "prove" | "send" | "confirm" | "resolve"> {
+/** `history`: the account's own history as it was at a block. Null where the network has none (devnet, Sepolia). */
+export function starknetPayrollDeps(s: StarknetSession, token: StarknetToken, history: ((at: number) => Promise<StarknetHistoryReader>) | null = null): Pick<PayrollDeps, "prove" | "send" | "confirm" | "resolve"> {
   const tokens = [BigInt(token.address)];
   /** This run saw its last transaction land, so the session knows its block. */
   let confirmed = false;
@@ -132,18 +136,22 @@ export function starknetPayrollDeps(s: StarknetSession, token: StarknetToken): P
         if (used === null) throw new Error("Couldn't read the payment back. Try again.");
         return used;
       });
-      if (count === 0) return { count: 0, spends: [], change: [], provedAt: at, fee: 0n, payload: null };
+      if (count === 0) return { count: 0, spends: [], change: [], changeAmounts: [], pays: [], provedAt: at, fee: 0n, payload: null };
       // 4. The proof, and what it spends.
-      const before = noteIds((await s.transfers.discoverNotes({ tokens, blockIdentifier: at })).notes.get(token.address) as NoteLike[] | undefined);
+      const before = noteMap((await s.transfers.discoverNotes({ tokens, blockIdentifier: at })).notes.get(token.address) as NoteLike[] | undefined);
       onWait("Proving");
       const r = await payMany(s.transfers, input(count));
-      const after = noteIds(r.registry.notes.get(token.address) as NoteLike[] | undefined);
-      const had = new Set(before);
-      const left = new Set(after);
+      const left = noteMap(r.registry.notes.get(token.address) as NoteLike[] | undefined);
+      const spends = [...before.keys()].filter((id) => !left.has(id));
+      // Without what it spends, nobody could say later what became of it.
+      if (!spends.length) throw new Error("This payment couldn't be checked before sending, so it wasn't sent. Try again.");
+      const change = [...left].filter(([id]) => !before.has(id));
       return {
         count,
-        spends: before.filter((id) => !left.has(id)),
-        change: after.filter((id) => !had.has(id)),
+        spends,
+        change: change.map(([id]) => id),
+        changeAmounts: change.map(([, amount]) => amount),
+        pays: input(count).payments.map((p) => [num.toHex(BigInt(p.to)), p.amount.toString()]),
         provedAt: at,
         fee: base * (1n + 2n * links(count)),
         payload: r,
@@ -183,9 +191,24 @@ export function starknetPayrollDeps(s: StarknetSession, token: StarknetToken): P
           // Not known to the node (yet): the notes and the window decide.
         }
       }
-      const [notes, head, validity] = await Promise.all([s.transfers.discoverNotes({ tokens, blockIdentifier: "latest" }), s.provider.getBlockNumber(), proofWindow(s)]);
-      const unspent = new Set(noteIds(notes.notes.get(token.address) as NoteLike[] | undefined));
-      return settleInflight(f, { receipt, unspent, head, validity });
+      const none = new Map<string, string>();
+      if (receipt) return settleInflight(f, { receipt, unspent: none, at: 0, validity: 0, paid: null });
+      const [head, validity] = await Promise.all([s.provider.getBlockNumber(), proofWindow(s)]);
+      const hosted = s.cfg.discovery.kind === "indexer";
+      // The hosted index is asked for a block by its number; a pool read directly answers from its latest state.
+      const at = hosted ? head - READ_BEHIND : head;
+      if (at < f.provedAt) return { state: "pending" };
+      let unspent: Map<string, string>;
+      let paid: Paid | "none" = history ? null : "none";
+      try {
+        const notes = await readAgainOnStall(() => s.transfers.discoverNotes({ tokens, blockIdentifier: hosted ? at : "latest" }));
+        unspent = noteMap(notes.notes.get(token.address) as NoteLike[] | undefined);
+        if (history && f.pays && wasSpent(f, unspent)) paid = await findPaid(await history(at), { token: token.address, pays: f.pays, after: f.provedAt });
+      } catch {
+        // The index isn't at that block yet, or didn't answer: nothing is known, so it is asked again.
+        return { state: "pending" };
+      }
+      return settleInflight(f, { receipt: null, unspent, at, validity, paid });
     },
   };
 }

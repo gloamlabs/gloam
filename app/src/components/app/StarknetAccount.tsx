@@ -225,6 +225,25 @@ export function shortStark(a: string): string {
 /** Open sessions for this visit, by main wallet (lower case). Never stored. */
 const kept = new Map<string, StarknetSession>();
 
+/** The account's history from the hosted service: the newest it has, or as it was at block `at`. */
+async function readHistory(s: StarknetSession, at?: number): Promise<StarknetHistoryReader> {
+  const [sdk, cl, h] = await Promise.all([
+    import("@starkware-libs/starknet-privacy-sdk"),
+    import("@/lib/starknetPrivacy/client"),
+    import("@/lib/starknetPrivacy/activityHistory"),
+  ]);
+  // Sealed to the service and passed on by Gloam's relay, as the balance's reads are.
+  const source = cl.discoveryFor(s.cfg, s.provider, `${window.location.origin}${STARKNET_PROXY_PATHS.discovery}`) as unknown as import("@/lib/starknetPrivacy/activityHistory").HistorySource;
+  return h.openHistory({
+    source,
+    classify: sdk.classifyTransaction as unknown as import("@/lib/starknetPrivacy/activityHistory").Classify,
+    address: s.address,
+    viewingKey: s.keys.viewingKey,
+    feeRecipients: s.relayInfo.relayer ? [s.relayInfo.relayer] : [],
+    ...(at === undefined ? {} : { at }),
+  });
+}
+
 /** The account's history as last read, per open session, so moving between screens doesn't read it again at once. In memory only. */
 const histories = new WeakMap<StarknetSession, { at: number; version: number; reader: Promise<StarknetHistoryReader> }>();
 const HISTORY_KEEP_MS = 60_000;
@@ -631,7 +650,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
         return sc.scheduleStore({ key: sc.scheduleStoreKey(STARKNET_NETWORK, s.address), cipher: await st.runCipher(s.keys.viewingKey, s.address, sc.SCHEDULE_DOMAIN) });
       },
       reach: async (addresses) => (await import("@/lib/starknetPrivacy/payrollSession")).payrollReach(s, t, addresses),
-      deps: async () => (await import("@/lib/starknetPrivacy/payrollSession")).starknetPayrollDeps(s, t),
+      deps: async () => (await import("@/lib/starknetPrivacy/payrollSession")).starknetPayrollDeps(s, t, s.cfg.discovery.kind === "indexer" ? (at) => readHistory(s, at) : null),
       sync: async () => {
         const [p, w] = await Promise.all([s.privateBalance(t), s.publicBalance(t)]);
         if (activeSession.current !== s) throw Error("Account changed. Reconnect.");
@@ -778,22 +797,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
           ? async (fresh = false) => {
               const kept = histories.get(s);
               if (!fresh && kept && kept.version === version && Date.now() - kept.at < HISTORY_KEEP_MS) return kept.reader;
-              const reader = (async () => {
-                const [sdk, cl, h] = await Promise.all([
-                  import("@starkware-libs/starknet-privacy-sdk"),
-                  import("@/lib/starknetPrivacy/client"),
-                  import("@/lib/starknetPrivacy/activityHistory"),
-                ]);
-                // Sealed to the service and passed on by Gloam's relay, as the balance's reads are.
-                const source = cl.discoveryFor(s.cfg, s.provider, `${window.location.origin}${STARKNET_PROXY_PATHS.discovery}`) as unknown as import("@/lib/starknetPrivacy/activityHistory").HistorySource;
-                return h.openHistory({
-                  source,
-                  classify: sdk.classifyTransaction as unknown as import("@/lib/starknetPrivacy/activityHistory").Classify,
-                  address: s.address,
-                  viewingKey: s.keys.viewingKey,
-                  feeRecipients: s.relayInfo.relayer ? [s.relayInfo.relayer] : [],
-                });
-              })();
+              const reader = readHistory(s);
               histories.set(s, { at: Date.now(), version, reader });
               // A read that failed is never kept: the next one asks again.
               reader.catch(() => {
