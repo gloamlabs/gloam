@@ -326,7 +326,7 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
 
   test("a payment is settled by one verify at a time; a claim left by a crash or a failed write does not block it", () => {
     const store = openNoteStore({ GLOAM_NOTE_KEY: KEY_A, GLOAM_NOTE_STORE: join(tmp(), "n.json") });
-    const nf = `0x${"ab".repeat(32)}` as Hex;
+    const nf = { chainId: TEMPO.chainId, pool: TEMPO.pool, nullifier: `0x${"ab".repeat(32)}` as Hex };
     const ten = 10 * 60 * 1000;
     assert.equal(store.claimSettle(nf, ten, "a"), true);
     assert.equal(store.claimSettle(nf, ten, "b"), false, "another verify waits");
@@ -334,7 +334,7 @@ if (process.argv.includes("--add-notes") || process.argv.includes("--reserve")) 
     store.releaseSettle(nf);
     assert.equal(store.claimSettle(nf, ten, "b"), true);
     // A claim from a process that is gone (pid 2^22 + 1 is above every real pid here) does not wait out the ten minutes.
-    const gone = `0x${"cd".repeat(32)}` as Hex;
+    const gone = { ...nf, nullifier: `0x${"cd".repeat(32)}` as Hex };
     assert.equal(store.claimSettle(gone, ten, `${2 ** 22 + 1}:x`), true);
     assert.equal(store.claimSettle(gone, ten, `${process.pid}:y`), true);
     assert.equal(store.claimSettle(gone, ten, `${process.pid}:z`), false, "a live one does");

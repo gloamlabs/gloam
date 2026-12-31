@@ -1550,7 +1550,13 @@ export class GloamAgent {
    */
   private async secure(note: NoteExport, asset: GloamAsset, label: string): Promise<{ status: string; hash: Hex | null; handle?: string; reason?: string | null }> {
     const sweptFrom = note.nullifier;
-    const earlier = this.store.list().filter((n) => n.sweptFrom?.toLowerCase() === sweptFrom.toLowerCase() && n.status !== "spent");
+    // This payment's own sweeps: the same nullifier on another network or in another vault is another payment.
+    const pool = this.network.pool.toLowerCase();
+    const earlier = this.store
+      .list()
+      .filter(
+        (n) => n.sweptFrom?.toLowerCase() === sweptFrom.toLowerCase() && n.chainId === this.network.chainId && n.pool.toLowerCase() === pool && n.status !== "spent"
+      );
     if (earlier.some((n) => n.status === "unspent")) return { status: "already_secured", hash: null };
     // A sweep that may still land is not secured yet: the scan stays on this payment. After an hour with
     // nothing on chain it is swept again (both spend the same payment note, so only one can land).

@@ -182,12 +182,31 @@ export type PaymentAttempt = {
  */
 export type PaymentClaim = { claimed: true } | { claimed: false; running: boolean; attempt: PaymentAttempt; sends: PaymentSendState[] };
 
+/**
+ * One received payment: its note's nullifier, in one vault on one chain. The nullifier names neither (the same
+ * secret, asset and amount give the same one everywhere), so what is kept about a payment always names both.
+ */
+export type PaymentRef = { chainId: number; pool: string; nullifier: Hex };
+
+/** The key a payment is kept under: "chain:vault:nullifier", lowercase. */
+export const paymentKey = (p: PaymentRef): string => `${p.chainId}:${p.pool}:${p.nullifier}`.toLowerCase();
+
+/** Whether received note `n` is a sweep of this payment. */
+export function isSweepOf(n: StoredNote, p: PaymentRef): boolean {
+  return Boolean(n.sweptFrom) && paymentKey({ chainId: n.chainId, pool: n.pool, nullifier: n.sweptFrom! }) === paymentKey(p);
+}
+
+type PullRecord = { challenge: string; at: string };
+
 type StoreData = {
   notes: StoredNote[];
   receiveKey: ReceiveKey | null;
-  /** MPP pull payments whose payer's transfer this server submitted, until served: payment nullifier (lowercase) to challenge id and when. */
-  pulls?: Record<string, { challenge: string; at: string }>;
-  /** Payments a verify is settling right now, in any process: payment nullifier (lowercase) to when and by whom ("pid:server"). */
+  /**
+   * MPP pull payments whose payer's transfer this server submitted, until served: paymentKey to challenge id and
+   * when. Versions up to 0.19.0 kept them by nullifier alone (lowercase); those are still read.
+   */
+  pulls?: Record<string, PullRecord>;
+  /** Payments a verify is settling right now, in any process: paymentKey (nullifier alone up to 0.19.0) to when and by whom ("pid:server"). */
   settling?: Record<string, { at: string; by: string }>;
   /** Purchases being paid, or whose answer may not have reached the caller, by purchase key. */
   payments?: Record<string, PaymentAttempt>;
@@ -425,8 +444,8 @@ export class NoteStore {
       const i = d.notes.findIndex((n) => n.handle === handle);
       const note = d.notes[i];
       if (!note?.sweptFrom) return { claimed: false, servedBy: null };
-      const from = note.sweptFrom.toLowerCase();
-      const before = d.notes.find((n) => n.sweptFrom?.toLowerCase() === from && servedPayment(n));
+      const payment: PaymentRef = { chainId: note.chainId, pool: note.pool, nullifier: note.sweptFrom };
+      const before = d.notes.find((n) => isSweepOf(n, payment) && servedPayment(n));
       if (before) return { claimed: false, servedBy: before.handle };
       // Only a note still being created (or marked dead) takes the new status: one already confirmed,
       // mid-spend or spent keeps its own (the patch comes from a read made before the lock).
@@ -444,24 +463,33 @@ export class NoteStore {
     });
   }
 
-  /** MPP pull payments this server submitted the payer's transfer for and has not served yet, by payment nullifier (lowercase). */
-  pulls(): Record<string, { challenge: string; at: string }> {
+  /** MPP pull payments this server submitted the payer's transfer for and has not served yet, by paymentKey. */
+  pulls(): Record<string, PullRecord> {
     return this.read().pulls ?? {};
   }
 
+  /** The challenge this payment's transfer was submitted for, if it was. A record by nullifier alone does not say which network it was on, so it counts for any. */
+  pulledFor(payment: PaymentRef): string | undefined {
+    const pulls = this.pulls();
+    return (pulls[paymentKey(payment)] ?? pulls[payment.nullifier.toLowerCase()])?.challenge;
+  }
+
   /** Record, before it is submitted, that the payer's transfer for this payment and challenge goes out. Records over 30 days old go. */
-  markPull(paymentNullifier: Hex, challengeId: string) {
+  markPull(payment: PaymentRef, challengeId: string) {
     this.mutate((d) => {
       const pulls = (d.pulls ??= {});
       for (const [k, v] of Object.entries(pulls)) if (Date.now() - Date.parse(v.at) > PULL_KEEP_MS) delete pulls[k];
-      pulls[paymentNullifier.toLowerCase()] = { challenge: challengeId, at: stamp() };
+      pulls[paymentKey(payment)] = { challenge: challengeId, at: stamp() };
     });
   }
 
-  /** The payment was served: its pull record is no longer needed. */
-  dropPull(paymentNullifier: Hex) {
+  /** The payment was served for this challenge: its pull record is no longer needed (nor one by nullifier alone, when it is this challenge's). */
+  dropPull(payment: PaymentRef, challengeId: string) {
     this.mutate((d) => {
-      if (d.pulls) delete d.pulls[paymentNullifier.toLowerCase()];
+      if (!d.pulls) return;
+      delete d.pulls[paymentKey(payment)];
+      const plain = payment.nullifier.toLowerCase();
+      if (d.pulls[plain]?.challenge === challengeId) delete d.pulls[plain];
     });
   }
 
@@ -469,21 +497,26 @@ export class NoteStore {
    * Take a payment for settling, under the lock, as `by` ("pid:server"): false while another verify (in
    * this process or another sharing the store) settles it. A claim is taken back when it is `by`'s own
    * (left behind by a release that could not be written), its process is gone, or it is `staleMs` old.
+   * A claim by nullifier alone (an older version sharing the store) holds the payment on every network.
    */
-  claimSettle(paymentNullifier: Hex, staleMs: number, by: string): boolean {
-    const key = paymentNullifier.toLowerCase();
+  claimSettle(payment: PaymentRef, staleMs: number, by: string): boolean {
+    const plain = payment.nullifier.toLowerCase();
     return this.mutate((d) => {
-      const held = d.settling?.[key];
-      if (held && held.by !== by && processAlive(held.by) && Date.now() - Date.parse(held.at) < staleMs) return false;
-      (d.settling ??= {})[key] = { at: stamp(), by };
+      const settling = (d.settling ??= {});
+      const key = paymentKey(payment);
+      for (const held of [settling[key], settling[plain]]) {
+        if (held && held.by !== by && processAlive(held.by) && Date.now() - Date.parse(held.at) < staleMs) return false;
+      }
+      delete settling[plain];
+      settling[key] = { at: stamp(), by };
       return true;
     });
   }
 
   /** Done settling a payment (whatever the outcome). */
-  releaseSettle(paymentNullifier: Hex) {
+  releaseSettle(payment: PaymentRef) {
     this.mutate((d) => {
-      if (d.settling) delete d.settling[paymentNullifier.toLowerCase()];
+      if (d.settling) delete d.settling[paymentKey(payment)];
     });
   }
 
