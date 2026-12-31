@@ -32,6 +32,12 @@ import assert from "node:assert/strict";
 import { keccak256, pad, toEventSelector, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 
+// The relay counts by the clock hour and by the day. This run's clock starts at 12:30 UTC, so no count starts over half way through.
+const DAY_MS = 86_400_000;
+const realNow = Date.now;
+const toMidday = 12.5 * 3_600_000 - (realNow() % DAY_MS);
+Date.now = () => realNow() + toMidday;
+
 delete process.env.UPSTASH_REDIS_REST_URL;
 delete process.env.UPSTASH_REDIS_REST_TOKEN;
 delete process.env.CHAINALYSIS_API_KEY;
