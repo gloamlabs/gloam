@@ -246,6 +246,7 @@ const bodyHtml = (md: string) => render.blocksToEmailHtml(render.parseMarkdown(m
   ok(e.html.includes(">First paragraph is the preview line."), "the preheader is the first line");
   ok(e.text.startsWith("Private payroll is live\n\nFirst paragraph is the preview line.\n\n- one\n"), "plain text: subject, then body");
   ok(e.text.includes(`Unsubscribe: ${render.UNSUBSCRIBE_MARK}`) && e.text.includes("View on the web: https://www.gloam.trade/updates/"), "plain text footer");
+  ok(e.html.includes(`${render.COMPANY_NAME}<br>${render.COMPANY_ADDRESS}`) && e.text.includes(`${render.COMPANY_NAME}, ${render.COMPANY_ADDRESS}`), "the company and its postal address, in both parts");
   ok(!/\u2014/.test(e.html + e.text), "no em dashes");
   eq(render.checkUpdate("", "x"), "Add a subject.", "a subject is needed");
   eq(render.checkUpdate("x", "   "), "Write the update first.", "a body is needed");
