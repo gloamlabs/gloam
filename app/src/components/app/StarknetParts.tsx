@@ -7,7 +7,7 @@
  * and the plain note for a section Starknet doesn't have.
  */
 import Link from "next/link";
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { gloamPasskeys, noGloamPasskeys, onGloamPasskeys } from "@/lib/gloamPasskeys";
 import { keptStarknetCode, starknetCodeRootFor } from "@/lib/starknetPrivacy/gloamCodes";
 import { Spinner } from "@/components/ui/Spinner";
@@ -388,6 +388,30 @@ export function isStarkAddress(v: string): boolean {
 }
 
 /** An address with its copy button. */
+/** A Starknet address as a code to scan, from a wallet on a phone or an exchange's app. Made here, never by a third party. */
+export function StarknetAddressQr({ address }: { address: string }) {
+  const [code, setCode] = useState<{ address: string; src: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void import("qrcode")
+      .then((QR) => QR.toDataURL(address, { margin: 2, width: 336, errorCorrectionLevel: "M", color: { dark: "#0a0a0a", light: "#ffffff" } }))
+      .then((src) => live && setCode({ address, src }))
+      .catch(() => live && setCode({ address, src: null }));
+    return () => {
+      live = false;
+    };
+  }, [address]);
+  const now = code?.address === address ? code : null;
+  return now?.src ? (
+    // eslint-disable-next-line @next/next/no-img-element -- made here, never by a third party
+    <img src={now.src} alt="QR code for your Starknet account" width={168} height={168} className="mx-auto block h-[168px] w-[168px] rounded-[14px] shadow-card" />
+  ) : (
+    <div className="mx-auto grid h-[168px] w-[168px] place-items-center rounded-[14px] bg-panel px-3 text-center text-[12px] leading-snug text-mute">
+      {now ? "No QR code this time. Copy the address instead." : "Making QR..."}
+    </div>
+  );
+}
+
 export function StarknetAddressCopy({ address, label }: { address: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (

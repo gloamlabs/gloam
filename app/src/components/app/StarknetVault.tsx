@@ -42,6 +42,7 @@ import {
   STARKNET_NAME,
   StarknetActionButton,
   StarknetAddressCopy,
+  StarknetAddressQr,
   StarknetAddressField,
   StarknetAmountCard,
   StarknetEmptyBalance,
@@ -393,7 +394,8 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-mute">
           Send {token.symbol} on {STARKNET_NAME} to this address from any Starknet wallet or exchange. Then add it privately here.
         </p>
-        <div className="mt-4">
+        <div className="mt-5 grid gap-5">
+          <StarknetAddressQr address={sn.address!} />
           <StarknetAddressCopy address={sn.address!} label="Your Starknet account" />
           {sn.address && <ExtensionFunding key={sn.address + token.address} token={token} recipient={sn.address} />}
         </div>

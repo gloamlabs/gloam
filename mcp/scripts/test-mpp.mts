@@ -909,13 +909,16 @@ test("paid but not served: the same call presents the first payment, also after 
 
   const restarted = await connect(makeDeps(chain, payerEnv, { fetch }).deps);
   down = false;
-  const r = await restarted("gloam_fetch_paid", { url: URL_ });
+  // A little later: the same sealed payment, stamped afresh each time it is presented.
+  const r = await later(3_000, () => restarted("gloam_fetch_paid", { url: URL_ }));
   assert.equal(r.status, "ok", JSON.stringify(r));
   assert.equal(r.body, "the answer is 42");
   assert.equal(r.reused, true);
   assert.deepEqual(await paymentsBy(restarted, payerEnv), { notes: 1, logged: 1 });
   assert.equal(presented.length, 2);
-  assert.equal(presented[1], presented[0], "the same payment was presented");
+  const [once, twice] = presented.map((pay) => decodePaymentHeader(pay).payload);
+  assert.equal(twice!.paymentNote, once!.paymentNote, "the same payment was presented");
+  assert.deepEqual(twice!.exec, once!.exec);
 });
 
 test("a send whose outcome is not known is not paid again until a refresh settles it", async () => {
@@ -936,9 +939,12 @@ test("a send whose outcome is not known is not paid again until a refresh settle
   assert.match(first.check, /may have been sent/);
 
   lost = false;
-  const again = await P("gloam_execute_private_pay", { requirements: priced.encoded });
+  // Asked a little later: the same sealed payment, stamped afresh each time it is handed over.
+  const again = await later(3_000, () => P("gloam_execute_private_pay", { requirements: priced.encoded }));
   assert.equal(again.status, "payment_in_progress", JSON.stringify(again));
-  assert.equal(again.paymentHeader, first.paymentHeader, "the payment to present if it lands");
+  const [sent, handed] = [first, again].map((r) => decodePaymentHeader(r.paymentHeader).payload);
+  assert.equal(handed!.paymentNote, sent!.paymentNote, "the payment to present if it lands");
+  assert.deepEqual(handed!.exec, sent!.exec, "the same transfer, not a new one");
   assert.equal(openNoteStore(env).list().filter((n) => n.origin === "payment").length, 1);
 
   // It never landed, and no hash came back. A refresh too soon can't say so; once it can, the purchase is free.
