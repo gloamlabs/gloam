@@ -16,6 +16,10 @@
 
 export const SITE = "https://www.gloam.trade";
 
+/** The company and its postal address, at the foot of every update. */
+export const COMPANY_NAME = "Gloam Labs, Inc.";
+export const COMPANY_ADDRESS = "2810 N Church St STE 92808, Wilmington, DE 19802, USA";
+
 export const SUBJECT_MAX = 150;
 export const BODY_MAX = 20_000;
 
@@ -443,7 +447,8 @@ export function checkUpdate(subject: unknown, body: unknown): string | null {
  * app's grey ground, the header art on top (the lockup under the green glow; a
  * hosted PNG, since Gmail and Outlook show no SVG), a green label with the day,
  * the subject large in Aeonik Light, the body, then the footer under the card:
- * why they get it, their own unsubscribe link and the web version.
+ * why they get it, their own unsubscribe link, the web version, and the
+ * company with its postal address.
  * Aeonik loads from the site where a mail app allows web fonts (Apple Mail,
  * iOS); elsewhere it falls back to the system sans. Mail apps with a dark mode
  * that honour prefers-color-scheme (Apple Mail, Outlook.com) get the app's
@@ -535,6 +540,7 @@ ${blocksToEmailHtml(lead ? blocks.slice(1) : blocks)}
 <tr><td class="gl-pad" align="center" style="padding:24px 40px 0;">
 <p class="gl-mute" style="${small}">You get Gloam updates because you signed up on gloam.trade or entered a Gloam contest.</p>
 <p class="gl-mute" style="${small}padding-top:6px;"><a href="${unsub}" style="${footLink}">Unsubscribe</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="${web}" style="${footLink}">View on the web</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;<a href="${SITE}" style="${footLink}">gloam.trade</a></p>
+<p class="gl-mute" style="${small}padding-top:14px;">${escapeHtml(COMPANY_NAME)}<br>${escapeHtml(COMPANY_ADDRESS)}</p>
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
@@ -554,6 +560,7 @@ ${blocksToEmailHtml(lead ? blocks.slice(1) : blocks)}
     `Unsubscribe: ${input.unsubscribeUrl}`,
     `View on the web: ${input.webUrl}`,
     "Gloam, private finance on public chains. https://www.gloam.trade",
+    `${COMPANY_NAME}, ${COMPANY_ADDRESS}`,
     "",
   ].join("\n");
 
