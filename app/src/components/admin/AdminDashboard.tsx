@@ -98,7 +98,7 @@ function tabLine(t: Tab, isMain: boolean): string {
     case "partners":
       return "Every partner, what they brought in, and their link codes and addresses.";
     case "testers":
-      return "Tester applications, paid spots and volunteers.";
+      return "Who applied to test the phone app, and the testnet round before it.";
     case "updates":
       return "People who asked for Gloam updates by email, and the updates sent to them.";
     case "links":

@@ -201,6 +201,10 @@ function memCommand(cmd: KvCommand): unknown {
       const e = live(a[0]!);
       return e && isHash(e.v) ? (e.v.get(a[1]!) ?? null) : null;
     }
+    case "HLEN": {
+      const e = live(a[0]!);
+      return e && isHash(e.v) ? e.v.size : 0;
+    }
     case "HINCRBY": {
       const h = typed(a[0]!, () => new Map<string, string>(), isHash);
       const next = Number(h.get(a[1]!) ?? 0) + Number(a[2]);

@@ -27,7 +27,7 @@ const groups: {
       ...(SOLANA_RINGS_ENABLED ? [{ href: "/app/solana", label: "Solana" }] : []),
       // only while people see the testnets (lib/showTestnets)
       ...(SHOW_TESTNETS ? [{ href: "/docs/testnet", label: "Testnet guide" }] : []),
-      { href: "/testers", label: "Become a tester" },
+      { href: "/testers", label: "Test the phone app" },
       { href: "/contest/writers", label: "Writing contest" },
     ],
   },

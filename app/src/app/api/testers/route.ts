@@ -1,20 +1,11 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/adminAuth";
+import { AppTesterInputError, parseAppTesterInput, type AppTesterApplication } from "@/lib/appTesters";
+import { AppTestersFullError, appTestersCsv, listAppTesters, saveAppTester } from "@/lib/appTestersStore";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { KvUnavailableError, kvBackend } from "@/lib/partnersKv";
 import { recordTractionEvent } from "@/lib/tractionStore";
-import {
-  TesterInputError,
-  TestersFullError,
-  isPaidTester,
-  listTesterApplications,
-  parseTesterInput,
-  saveTesterApplication,
-  testersCap,
-  testersCsv,
-  testersGroupUrl,
-  type TesterApplication,
-} from "@/lib/testers";
+import { listTesterApplications, testersCap, testersCsv, type TesterApplication } from "@/lib/testers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,17 +13,14 @@ export const dynamic = "force-dynamic";
 const MAX_BODY = 4_000;
 /** Tries per IP per minute. Generous because mobile carriers put many people behind one IP. */
 const RATE_LIMIT = 30;
-/**
- * Complete applications per IP per hour. A person applies once; this keeps one
- * sender from filling the paid spots with made-up applicants.
- */
+/** Complete applications per IP per hour. A person applies once; this keeps one sender from filling the list. */
 const APPLICATIONS_PER_HOUR = 10;
 
 function fail(status: number, message: string, field: string | null = null, headers?: HeadersInit) {
   return NextResponse.json({ ok: false, error: { field, message } }, { status, headers });
 }
 
-/** Apply to the testers group. On success the group invite comes back (when it is set). */
+/** Apply to test the phone app. The answer says only whether this email had already applied. */
 export async function POST(req: Request) {
   // Gloam's own form only: a page elsewhere could post a plain-text form that reads as JSON, from each visitor's IP
   const site = req.headers.get("sec-fetch-site");
@@ -56,35 +44,32 @@ export async function POST(req: Request) {
   // a field people never see: bots fill it, so pretend it worked and keep nothing
   const trap = (body as { hp?: unknown } | null)?.hp;
   if (typeof trap === "string" && trap.trim()) {
-    return NextResponse.json({ ok: true, data: { duplicate: false, paid: false, group: null } });
+    return NextResponse.json({ ok: true, data: { duplicate: false } });
   }
 
   try {
-    const input = parseTesterInput(body);
+    const input = parseAppTesterInput(body);
     const hourly = await hitRateLimit(clientIp(req), "testers-apply", APPLICATIONS_PER_HOUR, Date.now(), 3600);
     if (!hourly.allowed) {
       return fail(429, "Too many applications from this connection. Try again later, or email hello@gloam.trade.", null, {
         "Retry-After": String(hourly.retryAfterSec),
       });
     }
-    const { application, duplicate } = await saveTesterApplication(input);
+    const { duplicate } = await saveAppTester(input);
     if (!duplicate) {
       await recordTractionEvent({
         t: "tester_applied",
         path: "/testers",
         ref: null,
-        meta: { network: input.network },
+        meta: { phone: input.phone },
         ts: Date.now(),
         ua: null,
       }).catch(() => {});
     }
-    return NextResponse.json({
-      ok: true,
-      data: { duplicate, paid: isPaidTester(application), group: testersGroupUrl() },
-    });
+    return NextResponse.json({ ok: true, data: { duplicate } });
   } catch (e) {
-    if (e instanceof TesterInputError) return fail(400, e.message, e.field);
-    if (e instanceof TestersFullError) return fail(409, "The testers list is full for now. Email hello@gloam.trade to be told when it opens.");
+    if (e instanceof AppTesterInputError) return fail(400, e.message, e.field);
+    if (e instanceof AppTestersFullError) return fail(409, "We have all the applications we can take for now. Email hello@gloam.trade if you'd still like to test.");
     if (e instanceof KvUnavailableError) {
       return fail(503, "Applications are paused for a moment. Try again shortly, or email hello@gloam.trade.");
     }
@@ -92,25 +77,39 @@ export async function POST(req: Request) {
   }
 }
 
-/** Admin only: every application, newest first. `?format=csv` downloads a spreadsheet. */
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function csv(name: string, body: string) {
+  return new Response(body, {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${name}"`,
+      ...NO_STORE,
+    },
+  });
+}
+
+/**
+ * Admin only: both rounds, newest first. `app` is the phone app's testers,
+ * `testnet` the earlier round. `?format=csv` downloads the phone app's
+ * applications as a spreadsheet, `?format=csv&round=testnet` the earlier ones.
+ */
 export async function GET(req: Request) {
   if (!(await isAdminAuthenticated())) return fail(401, "Admin session required.");
   const backend = kvBackend();
-  let applications: TesterApplication[];
+  let app: AppTesterApplication[] = [];
+  let testnet: TesterApplication[] = [];
   try {
-    applications = backend === "none" ? [] : await listTesterApplications();
+    if (backend !== "none") [app, testnet] = await Promise.all([listAppTesters(), listTesterApplications()]);
   } catch {
     return fail(503, "Could not read tester applications.");
   }
 
-  if (new URL(req.url).searchParams.get("format") === "csv") {
-    return new Response(testersCsv(applications), {
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": 'attachment; filename="gloam-testers.csv"',
-        "Cache-Control": "no-store",
-      },
-    });
+  const q = new URL(req.url).searchParams;
+  if (q.get("format") === "csv") {
+    return q.get("round") === "testnet"
+      ? csv("gloam-testers-testnet.csv", testersCsv(testnet))
+      : csv("gloam-app-testers.csv", appTestersCsv(app));
   }
-  return NextResponse.json({ ok: true, data: { backend, cap: testersCap(), applications } });
+  return NextResponse.json({ ok: true, data: { backend, app, testnet: { cap: testersCap(), applications: testnet } } }, { headers: NO_STORE });
 }
