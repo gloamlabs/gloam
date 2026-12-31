@@ -81,7 +81,7 @@ export function BackupTray({ onClose }: { onClose: () => void }) {
     <Tray page title="Back up" stepKey="choose" onClose={onClose} footer={<Button label="Back up now" large onPress={() => setStep(way === 'phrase' ? 'words' : 'saving')} />}>
       <Lead title={'Lose the phone,\nkeep the money'} />
       <View>
-        <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} spoken="Passkey, recommended" chosen={way === 'passkey'} onPress={() => setWay('passkey')} />
+        <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME}`} spoken="Passkey, recommended" chosen={way === 'passkey'} onPress={() => setWay('passkey')} />
         <Pick picture={<PickIcon name="mail" size={44} on={p.surface} />} title="Email backup" sub="Encrypted, only you can open it" spoken="Email backup" chosen={way === 'email'} onPress={() => setWay('email')} />
         <Pick picture={<PickIcon name="words" size={44} on={p.surface} />} title="Recovery phrase" sub="12 words you write down" spoken="Recovery phrase" chosen={way === 'phrase'} onPress={() => setWay('phrase')} />
       </View>

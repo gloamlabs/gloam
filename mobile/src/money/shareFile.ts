@@ -10,10 +10,9 @@ export async function clearShared(): Promise<void> {
   if (at.exists) at.delete();
 }
 
-/** Hands a text file to the share sheet: mail it, save it, or open it in another app. */
+/** Hands a CSV file to the share sheet: mail it, save it, or open it in another app. */
 export async function shareFile(name: string, text: string): Promise<void> {
-  // Android's share sheet takes no file from here yet, so it gets the words.
-  if (Platform.OS !== 'ios') {
+  if (Platform.OS === 'web') {
     await Share.share({ message: text, title: name });
     return;
   }
@@ -24,5 +23,11 @@ export async function shareFile(name: string, text: string): Promise<void> {
   const file = new File(at, name);
   file.create();
   await file.write(text);
+  // React Native's own share sheet takes a file on iPhone only.
+  if (Platform.OS === 'android') {
+    const { shareAsync } = await import('expo-sharing');
+    await shareAsync(file.uri, { mimeType: 'text/csv', dialogTitle: name });
+    return;
+  }
   await Share.share({ url: file.uri });
 }

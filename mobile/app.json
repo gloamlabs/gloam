@@ -110,7 +110,13 @@
           "faceIDPermission": "Gloam uses Face ID to open the app and to confirm payments."
         }
       ],
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#0B0C0E"
+        }
+      ],
       [
         "expo-camera",
         {

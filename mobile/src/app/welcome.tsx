@@ -379,7 +379,7 @@ export default function Welcome({ start = 'start' }: { /** Opens on one of its s
           }>
           <Lead title={'Lose the phone,\nkeep the money'} />
           <View>
-            <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME} on this phone`} spoken="Passkey, recommended" chosen={backup === 'passkey'} onPress={() => setBackup('passkey')} />
+            <Pick first picture={<PickIcon name="key" size={44} on={p.surface} />} title="Passkey" sub={`Saved to ${PASSKEY_HOME}`} spoken="Passkey, recommended" chosen={backup === 'passkey'} onPress={() => setBackup('passkey')} />
             <Pick picture={<PickIcon name="mail" size={44} on={p.surface} />} title="Email backup" sub="Encrypted, only you can open it" spoken="Email backup" chosen={backup === 'email'} onPress={() => setBackup('email')} />
             <Pick picture={<PickIcon name="words" size={44} on={p.surface} />} title="Recovery phrase" sub="12 words you write down" spoken="Recovery phrase" chosen={backup === 'phrase'} onPress={() => setBackup('phrase')} />
           </View>
@@ -521,7 +521,7 @@ export default function Welcome({ start = 'start' }: { /** Opens on one of its s
 
         <Animated.View entering={FadeInDown.delay(100).duration(500)}>
           <T size={height < 740 ? 28 : 32} weight="medium" tight accessibilityRole="header" style={{ lineHeight: height < 740 ? 33 : 37 }}>
-            {'Private money\non public chains.'}
+            {'Private Finance\non Public Chains'}
           </T>
           <T size={15} tone="soft" style={{ marginTop: 8, marginBottom: 24 }}>
             Only you hold the keys.

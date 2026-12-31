@@ -31,6 +31,7 @@
     "expo-local-authentication": "~58.0.3",
     "expo-notifications": "~58.1.10",
     "expo-router": "~58.0.33",
+    "expo-sharing": "58.0.24",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
     "expo-symbols": "~58.0.5",
@@ -82,5 +83,14 @@
     "postinstall": "node scripts/vendor-snarkjs.mjs && node scripts/vendor-engine.mjs && node scripts/vendor-chains.mjs",
     "update": "bash scripts/publish-update.sh"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": [
+          "expo-sharing"
+        ]
+      }
+    }
+  }
 }
