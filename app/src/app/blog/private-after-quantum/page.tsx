@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { AppLink } from "@/components/AppLink";
 import { ArticleLayout } from "@/components/blog/ArticleLayout";
 import { ArrowUpRight } from "@/components/ui/ArrowUpRight";
+import { PQ_MAINNET_NAMES } from "@/lib/proofSystemCopy";
+import { SOLANA_RINGS_ENABLED } from "@/lib/solanaRings/config";
 
 const title = "Private money that stays private after quantum computers";
 const description =
@@ -36,7 +38,7 @@ const GLANCE = [
   { k: "Proofs", v: "Hash-based" },
   { k: "Payments sealed with", v: "ML-KEM-768 and P-256" },
   { k: "Live since", v: "9 December 2026" },
-  { k: "Where", v: "Six EVM mainnets" },
+  { k: "Where", v: "Every EVM mainnet" },
 ];
 
 export default function PrivateAfterQuantumPost() {
@@ -116,9 +118,9 @@ export default function PrivateAfterQuantumPost() {
 
       <h2>What changed on 9 December</h2>
       <p>
-        <strong>The proofs.</strong> Gloam&apos;s vaults on Ethereum, Base, BNB Chain, Robinhood
-        Chain, Tempo and Elysium now check hash-based proofs. They use no pairings and need no
-        trusted setup.
+        <strong>The proofs.</strong> Gloam&apos;s vaults on{" "}
+        {PQ_MAINNET_NAMES || "every EVM mainnet"} now check hash-based proofs. They use no pairings
+        and need no trusted setup.
       </p>
       <p>
         <strong>The seal.</strong> A payment to a Gloam address carries a sealed note: what the
@@ -151,9 +153,9 @@ export default function PrivateAfterQuantumPost() {
           theirs to change.
         </li>
         <li>
-          <strong>Starknet and Solana.</strong> Neither uses these vaults. On Starknet every move is
-          checked by a STARK proof, which rests on hashes. On Solana, private payments run on Helius
-          Privacy Rings.
+          <strong>Other networks.</strong> Starknet doesn&apos;t use these vaults. Every move there
+          is checked by a STARK proof, which rests on hashes.
+          {SOLANA_RINGS_ENABLED && " Solana doesn’t either: private payments there run on Helius Privacy Rings."}
         </li>
       </ul>
       <p>
