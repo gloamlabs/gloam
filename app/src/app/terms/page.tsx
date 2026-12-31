@@ -1,15 +1,16 @@
 import { X_HANDLE, X_URL } from "@/lib/gloamX";
 import type { Metadata } from "next";
-import { vaultNetworkNames } from "@/lib/stellarLive";
+import { everyNetworkName } from "@/lib/stellarLive";
 import Link from "next/link";
 import { LegalLayout } from "@/components/LegalLayout";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { PQ_MAINNET } from "@/lib/proofSystemCopy";
 
 export const metadata: Metadata = { title: "Terms of Use" };
 
 export default function TermsPage() {
   return (
-    <LegalLayout title="Terms of Use" updated="November 14, 2026">
+    <LegalLayout title="Terms of Use" updated="December 31, 2026">
       <p>
         These Terms of Use (“Terms”) govern access to and use of the websites,
         applications, documentation, and interfaces operated under gloam.trade
@@ -21,19 +22,19 @@ export default function TermsPage() {
       </p>
       <h2>1. Mainnet and testnet</h2>
       <p>
-        Gloam runs on mainnet and on testnets. On mainnet (Robinhood Chain and
-        Tempo, from Gloam&apos;s mainnet launch on 21 October 2026) you use
-        real assets, and you can lose them. On mainnet, deposits
-        have limits, a cash out costs {CASH_OUT_FEE_PERCENT} of its amount, and the contracts
-        were reviewed internally before launch. Kann Audits then reviewed the
-        vault contracts (<Link href="/security">report, 1 November 2026</Link>)
+        Gloam runs on mainnet and on testnets. On mainnet
+        ({everyNetworkName()}) you use real assets, and you can lose them. On
+        mainnet, deposits into Gloam&apos;s vaults have limits, a cash out from
+        a vault costs {CASH_OUT_FEE_PERCENT} of its amount, and the contracts
+        were reviewed internally before launch. Kann Audits reviewed the{" "}
+        {PQ_MAINNET ? "original vault contracts" : "vault contracts"} (<Link href="/security">report, 1 November 2026</Link>)
         and found no Critical, High or Medium issues. That review did not cover
         every part of Gloam and does not remove risk. Only deposit what you can
         afford to lose.
       </p>
       <p>
-        On the testnets (Tempo Moderato testnet and Robinhood Chain testnet)
-        the tokens you use are test tokens with no monetary value. Do not send
+        On the testnets the tokens you use are test tokens with no monetary
+        value. Do not send
         real assets to a testnet address or contract.
       </p>
       <p>
@@ -48,7 +49,7 @@ export default function TermsPage() {
       <h2>2. Experimental software</h2>
       <p>
         Gloam is early-stage software for interacting with blockchain
-        networks, including {vaultNetworkNames()}. Features
+        networks, including {everyNetworkName()}. Features
         such as private balances, private payments, payroll, proofs and
         private swaps may be incomplete, unavailable, or change without notice. Stock tokens
         are issued by third parties, not by Gloam: they track a share&apos;s price, they are
@@ -72,12 +73,23 @@ export default function TermsPage() {
         or your notes without a backup, we cannot recover them. Transactions
         you sign are final when confirmed on-chain.
       </p>
-      <h2>4. Tester program</h2>
+      <h2>4. Testing the phone app</h2>
       <p>
-        Taking part in the Gloam testers program is voluntary. Any tester
-        rewards are as described in the program&apos;s announcement and are at
-        Gloam&apos;s discretion. Once the paid spots are filled, new testers
-        join as volunteers. Volunteer testing is unpaid.
+        You can apply to test the Gloam phone app at{" "}
+        <Link href="/testers">gloam.trade/testers</Link>. We choose who joins,
+        and applying does not guarantee a place. Testing is voluntary, and you
+        can stop at any time. It is unpaid, unless we agree a reward with you
+        in writing.
+      </p>
+      <p>
+        The test app is unfinished and can have bugs. It runs on live networks
+        with real money, so use small amounts you can afford to lose, and keep
+        your own backup. We may change the test app, stop it working or end
+        the test at any time.
+      </p>
+      <p>
+        The earlier testnet round is closed. Any reward from it is as described
+        in its announcement.
       </p>
       <h2>5. Eligibility</h2>
       <p>
@@ -111,8 +123,8 @@ export default function TermsPage() {
       </p>
       <h2>9. Third-party services</h2>
       <p>
-        The Services may link to or depend on third parties (the Tempo and
-        Robinhood Chain networks, mainnet and testnet, RPCs, wallets, Tempo&apos;s fee sponsor,
+        The Services may link to or depend on third parties (the networks Gloam
+        runs on, mainnet and testnet, RPCs, wallets, Tempo&apos;s fee sponsor,
         bridges, indexers, DEXs, analytics, Telegram, and Anthropic, whose API
         writes the answers of Glim, our Telegram helper). We do not control
         those services and are not liable for their acts, failures, or terms.
