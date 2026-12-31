@@ -175,7 +175,7 @@ function fakeChain() {
       const id = builds.length;
       const b: Build = { id, sig: `sig${id}`, nullifiers: [`${id.toString(16).padStart(2, "0")}aa`], blockhash: `bh${id}`, payments, landed: false, failed: false };
       builds.push(b);
-      return { wire: new TextEncoder().encode(`tx${id}`), nullifiers: b.nullifiers, blockhash: b.blockhash };
+      return { wire: new TextEncoder().encode(`tx${id}`), nullifiers: b.nullifiers, blockhash: b.blockhash, message: btoa(`tx${id}`) };
     },
     byWire(wire: Uint8Array) {
       return builds[Number(new TextDecoder().decode(wire).slice(2))]!;
@@ -735,6 +735,197 @@ eq(ringsExplorerTx("abc", "mainnet"), "https://solscan.io/tx/abc", "mainnet expl
     "a failed prover check points at the device clock"
   );
 }
+
+// ------------------------------------------------------------------ what became of a payment (lib/solanaRings/settle)
+
+const T = await import("../src/lib/solanaRings/settle");
+const h32 = (n: number) => new Uint8Array(32).map((_, i) => (n * 31 + i * 7) & 255);
+const hx = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+const listed = (signature: string, nullifiers: Uint8Array[], made: Uint8Array[]) => ({
+  signature,
+  events: [{ nullifiers, outputSlots: made.map((hash) => ({ outputContext: { hash } })) }],
+});
+
+{
+  const [n1, n2, o1, o2, o3] = [h32(1), h32(2), h32(3), h32(4), h32(5)] as [Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
+  const message = T.bytesToBase64(Uint8Array.from([9, ...n1, ...n2, 8, ...o1, 7, ...o2, 6]));
+  const f = { nullifiers: [hx(n1), hx(n2)], blockhash: "bh", message };
+  eq(T.whoSpent([listed("S", [n1, n2], [o1, o2])], f), { who: "ours", signature: "S" }, "all it made is in the signed message: ours");
+  eq(T.whoSpent([listed("X", [n1], [o3])], f), { who: "other" }, "it made something else: another payment");
+  eq(T.whoSpent([listed("X", [n1], [o1, o3])], f), { who: "other" }, "one output of ours is not all of them");
+  eq(T.whoSpent([listed("X", [n1], [o3]), listed("S", [n2], [o1, o2])], f), { who: "ours", signature: "S" }, "ours is found wherever it is in the list");
+  eq(T.whoSpent([listed("Y", [h32(7)], [o1])], f), null, "a payment of other notes says nothing");
+  eq(T.whoSpent([], f), null, "nothing listed");
+  eq(T.whoSpent([listed("Z", [n1], [])], f), { who: "unclear" }, "one that says nothing of what it made can't be told apart");
+  // saved before the message was kept
+  const old = { nullifiers: f.nullifiers, blockhash: "bh" };
+  eq(T.whoSpent([listed("S", [n1], [o1])], old), { who: "unclear" }, "no message and no signature: never called ours");
+  eq(T.whoSpent([listed("S", [n1], [o1])], { ...old, signature: "S" }), { who: "ours", signature: "S" }, "no message: its own signature says so");
+  eq(T.whoSpent([listed("X", [n1], [o3])], { ...old, signature: "S" }), { who: "other" }, "no message: another signature is another payment");
+}
+
+type Signed = { signature: string; pays: { address: string; amount: bigint }[]; outputs: Uint8Array[]; nullifiers: Uint8Array[]; until: number; blockhash: string; message: Uint8Array };
+/**
+ * One account's notes on a chain with a clock of blocks. A payment is a message
+ * that spends notes and makes outputs; the chain takes each note once. The
+ * payer's own reads go through settleInflight, as in the browser.
+ */
+function noteWorld(notes: number) {
+  let height = 100;
+  let made = 50;
+  const spentBy = new Map<string, string>();
+  const landed: Signed[] = [];
+  const failed = new Set<string>();
+  const all = Array.from({ length: notes }, (_, i) => h32(100 + i));
+  const w = {
+    ledger: new Map<string, bigint>(),
+    landed,
+    failed,
+    releases: 0,
+    /** The index stops here when set: it hasn't read any further. */
+    indexAt: null as number | null,
+    /** Notes this browser no longer lists. */
+    forgotten: new Set<string>(),
+    indexSaysNothing: false,
+    tick: (n: number) => void (height += n),
+    free: () => all.filter((n) => !spentBy.has(hx(n))),
+    /** Signs a payment of `pays`, spending the first free note. Valid for 150 blocks. */
+    sign(pays: { address: string; amount: bigint }[], signature: string): Signed {
+      const n = w.free()[0];
+      if (!n) throw new Error("Insufficient balance");
+      const outputs = [h32(++made), h32(++made)];
+      const message = Uint8Array.from([1, ...n, 2, ...outputs.flatMap((o) => [...o])]);
+      return { signature, pays, outputs, nullifiers: [n], until: height + 150, blockhash: String(height + 150), message };
+    },
+    land(p: Signed): boolean {
+      if (height > p.until || p.nullifiers.some((n) => spentBy.has(hx(n)))) return false;
+      for (const n of p.nullifiers) spentBy.set(hx(n), p.signature);
+      landed.push(p);
+      for (const x of p.pays) w.ledger.set(x.address, (w.ledger.get(x.address) ?? 0n) + x.amount);
+      return true;
+    },
+    settle: (f: import("../src/lib/solanaRings/settle").Handed) =>
+      T.settleInflight(f, {
+        status: async (sig) => (failed.has(sig) ? { state: "failed" } : landed.some((l) => l.signature === sig) ? { state: "landed", slot: BigInt(height) } : { state: "unseen" }),
+        sync: async () => undefined,
+        notes: () => new Map(all.filter((n) => !w.forgotten.has(hx(n))).map((n) => [hx(n), spentBy.has(hx(n))])),
+        spending: async () => ({
+          slot: BigInt(w.indexAt ?? height),
+          txs: w.indexSaysNothing || w.indexAt !== null ? [] : landed.filter((l) => l.nullifiers.some((n) => f.nullifiers.includes(hx(n)))).map((l) => listed(l.signature, l.nullifiers, l.outputs)),
+        }),
+        blockhashValid: async () => height <= Number(f.blockhash),
+        slot: async () => BigInt(height),
+        release: async () => void w.releases++,
+      }),
+  };
+  return w;
+}
+const kept = (p: { nullifiers: Uint8Array[]; blockhash: string; message: Uint8Array }) => ({ nullifiers: p.nullifiers.map(hx), blockhash: p.blockhash, message: T.bytesToBase64(p.message) });
+const ADA = [{ address: "ada", amount: 5n }];
+const SHOP = [{ address: "shop", amount: 5n }];
+
+{
+  const w = noteWorld(2);
+  const p = w.sign(ADA, "S");
+  eq(await w.settle(kept(p)), { state: "pending" }, "not landed, may still: pending");
+  w.land(p);
+  eq(await w.settle(kept(p)), { state: "landed", signature: "S" }, "landed with its answer lost: found by its notes, with its transaction");
+  eq(w.releases, 0, "notes of one that landed are never freed");
+}
+{
+  const w = noteWorld(2);
+  const p = w.sign(ADA, "S");
+  w.tick(151);
+  eq(await w.settle(kept(p)), { state: "dropped" }, "expired with its notes unspent: dropped");
+  eq(w.releases, 1, "and its notes are freed");
+}
+{
+  // The bug: another payment took the same note, and this one read as paid.
+  const w = noteWorld(1);
+  const p = w.sign(ADA, "S");
+  const q = w.sign(SHOP, "X");
+  w.land(q);
+  eq(await w.settle(kept(p)), { state: "dropped" }, "another payment spent its note: dropped, never landed");
+  ok(!w.land(p), "and it could never land after that");
+  eq(await w.settle({ ...kept(p), signature: "S" }), { state: "dropped" }, "the same with a signature Solana doesn't know");
+  eq(await w.settle({ ...kept(p), message: undefined }), { state: "pending" }, "saved before the message was kept: not called paid");
+  w.tick(151);
+  eq(await w.settle({ ...kept(p), message: undefined }), { state: "unknown" }, "and once it is over, unknown: checked by a person, never sent again");
+}
+{
+  const w = noteWorld(1);
+  const p = w.sign(ADA, "S");
+  w.failed.add("S");
+  eq((await w.settle({ ...kept(p), signature: "S" })).state, "failed", "failed on chain: nobody was paid");
+  w.failed.clear();
+  w.land(p);
+  eq(await w.settle({ ...kept(p), signature: "S" }), { state: "landed", signature: "S" }, "landed by its signature");
+}
+{
+  const w = noteWorld(1);
+  const p = w.sign(ADA, "S");
+  w.land(p);
+  w.indexAt = 90;
+  w.tick(151);
+  eq(await w.settle(kept(p)), { state: "pending" }, "spent, and the index hasn't read that far: asked again, not guessed");
+  w.indexAt = null;
+  eq(await w.settle(kept(p)), { state: "landed", signature: "S" }, "then it has");
+  w.forgotten.add(hx(p.nullifiers[0]!));
+  eq(await w.settle(kept(p)), { state: "landed", signature: "S" }, "a note this browser no longer lists: what spent it still says so");
+  w.indexSaysNothing = true;
+  eq(await w.settle(kept(p)), { state: "unknown" }, "and with nothing to say so: unknown, never sent again");
+}
+
+// The whole run with the real rules: the answer is lost, the payment never went, and the same note
+// pays for something else meanwhile. The row was marked paid; now it is paid, once.
+for (const [label, notes] of [["another note covers it", 2], ["nothing left to cover it", 1]] as const) {
+  const w = noteWorld(notes);
+  const signed = new Map<string, Signed>();
+  let n = 0;
+  let now = 1_700_000_000_000;
+  const run = mkRun(1);
+  const deps: import("../src/lib/solanaRings/payroll").PayrollDeps = {
+    save: async () => undefined,
+    build: async (payments) => {
+      const p = w.sign(payments, `run${n++}`);
+      signed.set(p.signature, p);
+      return { wire: new TextEncoder().encode(p.signature), ...kept(p) };
+    },
+    send: async (wire) => {
+      const p = signed.get(new TextDecoder().decode(wire))!;
+      if (p.signature === "run0") {
+        w.land(w.sign(SHOP, "elsewhere"));
+        throw { status: 504, code: "network", message: "Gloam's relay didn't answer.", maybeSent: true };
+      }
+      assert.ok(w.land(p));
+      return p.signature;
+    },
+    release: async () => undefined,
+    confirm: async () => undefined,
+    resolve: (f) => w.settle(f),
+    message: (e) => (e instanceof Error ? e.message : String(e)),
+    tooBig: () => false,
+    sleep: async (ms) => {
+      now += ms;
+      w.tick(Math.ceil(ms / 400));
+    },
+    now: () => now,
+    stopRequested: () => false,
+  };
+  const out = await P.runPayroll(run, deps);
+  const row = out.rows[0]!;
+  const got = w.ledger.get(row.address) ?? 0n;
+  if (notes === 2) {
+    eq([out.state, row.status, row.signature], ["done", "paid", "run1"], `${label}: sent again and paid, with its own transaction`);
+    eq(got, BigInt(row.amount), `${label}: they have the money, once`);
+  } else {
+    eq([out.state, row.status], ["paused", "queued"], `${label}: the run stops with them still to pay`);
+    eq(got, 0n, `${label}: and nobody is shown as paid who wasn't`);
+  }
+  eq(w.ledger.get("shop"), 5n, `${label}: the other payment stands`);
+}
+ok(P.isRun({ ...mkRun(1), inflight: { rows: [0], nullifiers: ["aa"], blockhash: "bh", at: 1 } }), "a run saved before the message was kept still opens");
+ok(!P.isRun({ ...mkRun(1), inflight: { rows: [0], nullifiers: ["aa"], blockhash: "bh", message: 7, at: 1 } }), "a message that isn't text is refused");
 
 console.log(`selftest-solana-payroll (claim links ${LINKS ? "on" : "off"}): ${checks} checks passed`);
 process.exit(0);

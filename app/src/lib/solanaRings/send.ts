@@ -16,10 +16,11 @@
  *  - A refusal from before the send (4xx, the relay off, empty, or its check
  *    run failing) frees the notes at once: nothing was sent.
  *  - Anything else (a lost answer, a confirmation that timed out) is settled
- *    on chain first: by signature, else by whether its notes were spent. The
- *    notes are freed only once its blockhash has expired with them unspent.
- *  - A payment settled as dropped (its blockhash expired, its notes unspent)
- *    could never land, so it is built and sent once more on its own. A second
+ *    on chain first: by signature, else by what spent its notes, which has to
+ *    be the message signed for it (lib/solanaRings/settle). The notes are freed
+ *    only once it can never land.
+ *  - A payment settled as dropped (its blockhash expired with its notes
+ *    unspent, or another payment spent them) can never land, so it is built and sent once more on its own. A second
  *    drop is said plainly.
  *  - The settling never waits forever: past SETTLE_MAX_MS it stops, keeps the
  *    payment stored as pending (so the next one settles it first) and says so.
@@ -35,6 +36,8 @@ export const SETTLE_MAX_MS = 4 * 60_000;
 export type Pending = {
   nullifiers: string[];
   blockhash: string;
+  /** The message that was signed, base64: tells it from another payment that spent the same notes. */
+  message?: string;
   signature?: string;
   at: number;
 };
@@ -122,7 +125,7 @@ export async function sendGuarded(deps: SendDeps): Promise<string> {
 async function sendOnce(deps: SendDeps): Promise<{ state: "landed"; signature: string } | Exclude<InflightResult, { state: "landed" | "pending" }> | { state: "timeout" }> {
   // 2. Stored as pending before it is sent.
   const built = await deps.build();
-  const p: Pending = { nullifiers: built.nullifiers, blockhash: built.blockhash, at: deps.now() };
+  const p: Pending = { nullifiers: built.nullifiers, blockhash: built.blockhash, message: built.message, at: deps.now() };
   try {
     await deps.pending.save(p);
   } catch {
@@ -170,6 +173,7 @@ function isPending(v: unknown): v is Pending {
     p!.nullifiers.every((n) => typeof n === "string" && /^[0-9a-f]{64}$/.test(n)) &&
     typeof p!.blockhash === "string" &&
     p!.blockhash.length > 0 &&
+    (p!.message === undefined || typeof p!.message === "string") &&
     (p!.signature === undefined || typeof p!.signature === "string") &&
     typeof p!.at === "number"
   );
