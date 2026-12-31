@@ -25,6 +25,9 @@ export type Post = {
   /** ISO date, for <time> and the share metadata. */
   date: string;
   dateLabel: string;
+  /** When a post was rewritten after it came out, the same two ways. */
+  updated?: string;
+  updatedLabel?: string;
   kind: "Research" | "Announcement";
   /** Reading time at about 230 words a minute, counted from the published page. */
   minutes: number;
@@ -87,9 +90,11 @@ export const POSTS: Post[] = [
     title: "Private money that stays private after quantum computers",
     short: "Post-quantum",
     summary:
-      "What a quantum computer could and could not open on Gloam, and our move to post-quantum encryption for every private payment.",
+      "US agencies say pairing-based cryptography should be mitigated immediately. What Gloam's vaults changed on 9 December, and the one move that's yours.",
     date: "2026-12-03",
     dateLabel: "December 3, 2026",
+    updated: "2026-12-31",
+    updatedLabel: "December 31, 2026",
     kind: "Announcement",
     minutes: 3,
     cover: "quantum",

@@ -108,6 +108,11 @@ export function ArticleLayout({
               <p className="tnum flex flex-wrap gap-x-2 text-[14px] font-medium text-foreground">
                 <span>{post.kind}</span>
                 <time dateTime={post.date}>{post.dateLabel}</time>
+                {post.updated && (
+                  <span>
+                    Updated <time dateTime={post.updated}>{post.updatedLabel}</time>
+                  </span>
+                )}
                 <span>{post.minutes} min read</span>
               </p>
               <div className="mt-2.5 max-w-[68ch] text-[16.5px] leading-relaxed text-soft">{lede}</div>
