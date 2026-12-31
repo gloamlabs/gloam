@@ -82,6 +82,7 @@
     "plugins": [
       "expo-router",
       "./plugins/withoutPhoneBackup",
+      "./plugins/withoutRecentsPicture",
       [
         "expo-splash-screen",
         {

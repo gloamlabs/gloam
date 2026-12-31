@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect } from 'react';
-import { AccessibilityInfo, Text, type TextProps, type TextStyle } from 'react-native';
+import { AccessibilityInfo, Platform, Text, type TextProps, type TextStyle } from 'react-native';
 
 import { font, usePalette } from '@/theme';
 
@@ -21,6 +21,9 @@ function say(text: string) {
     AccessibilityInfo.announceForAccessibility?.(text);
   }
 }
+
+/** Android cuts a line off at its own height, so there it holds the whole letter: at 1.04 the tails of y, p, $ and @ were gone. */
+const TIGHT = Platform.OS === 'android' ? 1.22 : 1.04;
 
 export function T({
   size = 16,
@@ -53,7 +56,7 @@ export function T({
     fontSize: size,
     color,
     letterSpacing: size >= 26 ? -size * 0.03 : size >= 20 ? -0.3 : 0,
-    lineHeight: tight ? size * 1.04 : size * 1.35,
+    lineHeight: tight ? size * TIGHT : size * 1.35,
     fontVariant: tnum ? ['tabular-nums'] : [],
   };
   // Follows the phone's text size, but big type (balances, titles) is already large and grows less, so nothing clips.
