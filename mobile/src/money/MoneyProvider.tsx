@@ -398,7 +398,7 @@ function arrivingMove(i: Incoming): Move {
   const net = MONEY_NETWORKS.find((n) => n.chainId === i.chainId);
   const symbol = net ? tokenOf(net, i.asset)?.token.symbol : undefined;
   return {
-    id: `rx-${i.commitment}`,
+    id: `arriving-${i.chainId}-${i.commitment}`,
     kind: 'in',
     who: 'Private payment',
     at: i.at,
@@ -598,7 +598,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         otherLinks.current = links.filter((l) => !mineCodes.has(l.code));
         // What the notes already list: a deposit by its note, anything this phone sent by its transaction.
         const seenOnChain = {
-          commitments: new Set(all.map((n) => n.commitment?.toLowerCase()).filter((x): x is string => Boolean(x))),
+          commitments: new Set(all.filter((n) => n.commitment).map(noteKey)),
           txs: new Set(all.map((n) => (n as { txHash?: string }).txHash?.toLowerCase()).filter((x): x is string => Boolean(x))),
         };
         const fromNotes = moneyInMoves(all, prices, now);
@@ -608,7 +608,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
           ...sentMoves(mine, prices),
           ...linkMoves(links, mineCodes, prices),
           ...walletMoves(walletRows.current, seenOnChain, prices, coinFamily),
-          ...boardRows.current.filter((m) => !(m.id.startsWith('rx-') && seenOnChain.commitments.has(m.id.slice(m.id.lastIndexOf('-') + 1))) && !noteIds.has(m.id)),
+          ...boardRows.current.filter((m) => !(m.id.startsWith('rx-') && seenOnChain.commitments.has(m.id.slice('rx-'.length).replace('-', ':'))) && !noteIds.has(m.id)),
           ...swapMoves(mine, prices),
           ...heldRefundMoves(all, prices),
           ...nameMoves(mine, prices),
@@ -693,7 +693,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
               scanning.current = false;
             });
         }
-        const known = new Set([...all.map((n) => n.commitment).filter(Boolean), ...spentSince.current]);
+        const known = new Set([...seenOnChain.commitments, ...spentSince.current]);
         scanIncoming(ids, known)
           .then(async (list) => {
             // Each payment that checks out in the engine becomes a note (the web's imp-rx- note); the rest stay "Arriving".
@@ -701,14 +701,14 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
             for (const item of list) {
               const note = await openIncomingPayment(item, address, engine).catch(() => null);
               if (!live()) return;
-              if (note === 'spent') spentSince.current.add(item.commitment.toLowerCase());
+              if (note === 'spent') spentSince.current.add(noteKey(item));
               else if (note) opened.push(MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note);
             }
             if (!live()) return;
             const added = opened.length && !phoneProblem ? await phoneNotes.add(opened).catch(() => 0) : 0;
             if (!live()) return;
-            const openedSet = new Set(opened.map((n) => n.commitment.toLowerCase()));
-            setIncoming(list.filter((i) => !openedSet.has(i.commitment.toLowerCase()) && !spentSince.current.has(i.commitment.toLowerCase())));
+            const openedSet = new Set(opened.map(noteKey));
+            setIncoming(list.filter((i) => !openedSet.has(noteKey(i)) && !spentSince.current.has(noteKey(i))));
             if (added) {
               // The refresh below drains the durable queue, also after a restart.
               // One quiet heads-up per scan: never the amount, never who.
@@ -794,7 +794,7 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Money>(() => {
     if (!on) return OFF;
     const { history, ...rest } = state;
-    const moves = [...incoming.filter((i) => !boardSeen.current.has(i.commitment.toLowerCase())).map(arrivingMove), ...history];
+    const moves = [...incoming.filter((i) => !boardSeen.current.has(noteKey(i))).map(arrivingMove), ...history];
     const address = auth.address as Address;
     const ready = state.status === 'ready' && !state.error;
     const planAdd = ready

@@ -3,6 +3,7 @@ import { keysFromSecret, openBackup, type BackupPayload } from '../src/money/rec
 import { sealBackup, type BackupServer } from '../src/money/backupWrite';
 import { createNoteStore, combineNotes } from '../src/money/vault/notes';
 import { syncReceived } from '../src/money/receivedSync';
+import { receivedNoteId } from '../src/money/receiveOpen';
 import type { PhoneNote } from '../src/money/vault/seal';
 
 globalThis.fetch = async () => {
@@ -64,7 +65,7 @@ const server: BackupServer = {
   },
 };
 await restart().add([
-  make('a'),
+  { ...make('a'), id: receivedNoteId(make('a'), make('a').commitment) },
   { ...make('a'), chainId: 12345, pendingBackupId: 'other' },
   { ...make('c'), pendingBackupId: 'other' },
   { ...make('d'), from: 'different' },
@@ -104,7 +105,7 @@ await run();
 const synced = openBackup(keys, remote.c);
 assert.deepEqual(
   synced.notes.map((n) => n.id),
-  [make('a').id, web.id],
+  [receivedNoteId(make('a'), make('a').commitment), web.id],
 );
 assert.equal(JSON.stringify(synced).includes('pendingBackupId'), false);
 assert.deepEqual((synced as typeof start).links, start.links);
@@ -117,6 +118,14 @@ await run();
 assert.equal(writes, 3);
 assert.equal((await restart().list())[1].pendingBackupId, 'other');
 assert.equal((await restart().list())[0].pendingBackupId, undefined);
+// A payment saved by an earlier build, under its old name, still waiting for the backup: it goes too.
+const old = make('9');
+let put = 0;
+await restart().add([old]);
+await syncReceived({ owner, keys, remote: openBackup(keys, remote.c), local: await restart().list(), store: restart(), active: () => true,
+  server: { get: async () => remote, put: async (body) => (put++, (remote = { c: body.c, n: body.n, t: 4 }), { status: 200, data: { n: body.n, t: 4 } }) } });
+assert.equal(put, 1);
+assert(openBackup(keys, remote.c).notes.some((n) => n.id === old.id));
 console.log(
   'Encrypted sync passed offline retry, restart, wallet switch, concurrent web save, merge, replay and isolation.',
 );

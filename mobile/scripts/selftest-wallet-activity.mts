@@ -33,7 +33,8 @@ const none = { commitments: new Set<string>(), txs: new Set<string>() };
   ok(c.id === 'wa-c-8453-0xdef' && d.id === 'wa-d-8453-0xabc', 'stable ids');
 }
 {
-  const rows = walletMoves([out, dep], { commitments: new Set(['0xabc']), txs: new Set() }, {}, coin);
+  ok(walletMoves([dep], { commitments: new Set(['1:0xabc']), txs: new Set() }, {}, coin).length === 1, 'the same commitment held on another network hides no deposit');
+  const rows = walletMoves([out, dep], { commitments: new Set([`${dep.chainId}:0xabc`]), txs: new Set() }, {}, coin);
   ok(rows.length === 1 && rows[0]!.kind === 'cashout', 'a deposit the notes hold stays out, a cash out stays in');
   const mine = walletMoves([{ ...out, tx: '0x77' as Hex }, dep], { commitments: new Set(), txs: new Set(['0x77']) }, {}, coin);
   ok(mine.length === 1 && mine[0]!.kind === 'add', "a cash out this phone recorded (same transaction) stays out");

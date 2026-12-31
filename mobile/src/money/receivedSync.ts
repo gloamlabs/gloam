@@ -1,4 +1,5 @@
 import { addNotesToBackup, recoveryServer, type BackupServer } from './backupWrite';
+import { isReceivedNote } from './receiveOpen';
 import type { BackupPayload, RecoveryKeys } from './recovery';
 import { noteKey, type DeviceNoteStore } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
@@ -19,7 +20,7 @@ export async function syncReceived(args: {
     (n) =>
       n.pendingBackupId === keys.id &&
       n.from?.toLowerCase() === owner.toLowerCase() &&
-      n.id === 'imp-rx-' + n.commitment.toLowerCase() &&
+      isReceivedNote(n) &&
       n.status === 'open' &&
       !n.unfunded &&
       !n.sweepPending &&

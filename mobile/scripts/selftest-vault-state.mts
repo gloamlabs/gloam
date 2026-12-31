@@ -405,6 +405,9 @@ await test('a payment from long ago is found at the first look, and one the copy
   start();
   assert.deepEqual((await scan()).map((p) => lc(p.commitment)), [lc(longAgo)], 'landed weeks before the window, still found');
   assert.ok(boards().every((r) => r.from! >= copyTo - 64n), 'only the blocks after the copy came from the chain');
+  const without = (held: string) => scanIncoming([me], new Set([held]), [net]);
+  assert.equal((await without(`${net.chainId}:${longAgo}`)).length, 0, 'one the notes hold is left out');
+  assert.equal((await without(`${net.chainId + 1}:${longAgo}`)).length, 1, 'the same code held on another network is not this payment');
   // The same, with a later one the copy says nothing about.
   const leftOut = await post(key.tag, true, HEAD - 50_000n);
   start();

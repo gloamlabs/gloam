@@ -19,6 +19,7 @@ import { MONEY_NETWORKS, networkOfNote, oldVaultNetwork, type MoneyNetwork } fro
 import { openerFor, readPackage, type OpenedPackage } from './incoming';
 import { groupPaymentMoves } from './paymentHistory';
 import type { BackupIdentity, BackupNote } from './recovery';
+import { noteKey } from './vault/notes';
 import { readVault, vaultClient, vaultHolds } from './vaultState';
 import type { BoardMessage } from './walletActivity';
 
@@ -95,7 +96,7 @@ export function resetReceived() {
 
 /**
  * History rows for payments to these receive keys that the phone doesn't list
- * already (`known`: commitments it shows from its notes). Newest first.
+ * already (`known`: what it shows from its notes, each by its noteKey). Newest first.
  */
 export async function receivedMoves(
   messages: BoardMessage[],
@@ -105,7 +106,7 @@ export async function receivedMoves(
   coinOf: (symbol: string) => Coin | undefined,
   checks: ReceivedChecks,
   nets: MoneyNetwork[] = MONEY_NETWORKS,
-  /** Filled with every payment to this account that checked out, listed or not (so a caller can drop its own copy). */
+  /** Filled with every payment to this account that checked out, by its noteKey, listed or not (so a caller can drop its own copy). */
   opened?: Set<string>,
 ): Promise<Move[]> {
   const usable = keys.filter((k) => k?.privateJwk);
@@ -136,8 +137,8 @@ export async function receivedMoves(
         if (result !== undefined) checked.set(slot, result);
       }
     }
-    if (result) opened?.add(result.note.commitment.toLowerCase());
-    if (result && !known.has(result.note.commitment.toLowerCase())) found.push(result);
+    if (result) opened?.add(noteKey(result.note));
+    if (result && !known.has(noteKey(result.note))) found.push(result);
   }
   const seen = new Set<string>();
   const unique = found.filter((f) => (seen.has(f.move.id) ? false : (seen.add(f.move.id), true)));

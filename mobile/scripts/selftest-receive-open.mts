@@ -111,7 +111,14 @@ const vault = (spent: boolean) => ({ readContract: async () => spent }) as unkno
 
 const note = await openIncomingPayment(item(), wallet, engine, { client: vault(false), now: 99 });
 ok(note !== null, 'a real payment opens');
-ok(note!.id === receivedNoteId(paid.commitment) && note!.id.startsWith('imp-rx-0x'), `web id: ${note!.id}`);
+ok(note!.id === receivedNoteId({ chainId: 8453, pool: base.pool }, paid.commitment) && note!.id === `imp-rx-8453-${base.pool.toLowerCase()}-${paid.commitment.toLowerCase()}`, `web id: ${note!.id}`);
+// One secret can be paid in on two networks (the native coin is the same asset on each): two payments, two notes.
+const eth = MONEY_NETWORKS.find((n) => n.name === 'Ethereum')!;
+const coin = '0x0000000000000000000000000000000000000000';
+const native = await engine.makeNote(amount, coin);
+const onBase = await openIncomingPayment(item({ commitment: native.commitment, asset: coin, secret: native.secret }), wallet, engine, { client: vault(false) });
+const onEth = await openIncomingPayment(item({ commitment: native.commitment, asset: coin, secret: native.secret, chainId: eth.chainId, network: eth.name, pool: eth.pool }), wallet, engine, { client: vault(false) });
+ok(onBase && onEth && onBase !== 'spent' && onEth !== 'spent' && onBase.commitment === onEth.commitment && onBase.id !== onEth.id, 'the same code on two networks is two notes');
 ok(note!.commitment === paid.commitment.toLowerCase() && note!.nullifier === paid.nullifier, 'commitment and nullifier from the engine');
 ok(note!.secret === paid.secret && note!.amountWei === '2000000' && note!.note === 'Dinner' && note!.from === wallet, 'the note keeps what the web keeps');
 ok(note!.bound === true && note!.scheme === 'poseidon' && note!.status === 'open' && note!.source === 'local' && note!.unfunded === false && note!.createdAt === 1, 'web fields, dated when the payment landed');

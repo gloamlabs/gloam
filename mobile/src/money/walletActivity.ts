@@ -302,7 +302,7 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /**
  * History rows for what the phone doesn't list already: a deposit whose note it
  * holds shows from that note, a cash out it made itself from its own record
- * (matched by transaction). Holding the note a cash out spent says nothing about
+ * (matched by transaction). `commitments` are the notes' noteKeys. Holding the note a cash out spent says nothing about
  * where it was made, so a cash out is never left out for that.
  */
 export function walletMoves(
@@ -318,7 +318,7 @@ export function walletMoves(
     const mark = (e.commitment ?? e.nullifier ?? '').toLowerCase();
     if (!mark || seen.has(`${e.chainId}:${mark}`)) continue;
     if (e.tx && known.txs.has(e.tx)) continue;
-    if (e.kind === 'deposit' && known.commitments.has(mark)) continue;
+    if (e.kind === 'deposit' && known.commitments.has(`${e.chainId}:${mark}`)) continue;
     const net = nets.find((n) => n.chainId === e.chainId);
     if (!net || e.amountWei <= 0n) continue;
     const value = usdOf(net, e.asset, e.amountWei, prices);

@@ -106,8 +106,11 @@ const before = opens;
 const again = await receivedMoves(messages, [key], new Set(), {}, coin, checksOf());
 ok(again.length === 2 && opens === before, 'checked once per message: no second engine run');
 
-const known = await receivedMoves(messages, [key], new Set([C1]), {}, coin, checksOf());
+const known = await receivedMoves(messages, [key], new Set([`${base.chainId}:${C1}`]), {}, coin, checksOf());
 ok(known.length === 1 && known[0]!.usd === 3, 'a payment the phone lists from its notes stays out');
+const elsewhere = new Set<string>();
+ok((await receivedMoves(messages, [key], new Set([`1:${C1}`]), {}, coin, checksOf(), undefined, elsewhere)).length === 2, 'the same code held on another network hides nothing here');
+ok([...elsewhere].sort().join() === [`${base.chainId}:${C1}`, `${base.chainId}:${C2}`].sort().join(), 'each is marked as seen on its own network');
 
 ok((await receivedMoves(messages, [], new Set(), {}, coin, checksOf())).length === 0, 'no keys, nothing');
 

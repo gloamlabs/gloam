@@ -4,7 +4,7 @@
  * checks that the code's secret, amount and asset open exactly the commitment
  * the board names, the vault holds it (commitmentSeen, already read) and hasn't
  * seen it spent (isSpent). Only then is it kept as a note, with the web's id
- * (imp-rx-<commitment>), so the phone and the web save it as one note.
+ * (receivedNoteId), so every pass and device saves it as one note.
  *
  * Like on the web, the payer made this note's secret, so it counts in the
  * balance now and is secured (moved to a note only this account knows) by the
@@ -24,8 +24,16 @@ const spentAbi = [
 
 export type OpenEngine = { openNote: (secret: string, amountWei: bigint, asset: string) => Promise<{ commitment: Hex; nullifier: Hex }> };
 
-/** The web's id for a payment that landed here: the same for every pass and device. */
-export const receivedNoteId = (commitment: string) => `imp-rx-${commitment.toLowerCase()}`;
+/**
+ * The web's id for a payment that landed here: the same for every pass and device.
+ * The payer makes a payment's secret, so its commitment alone names it on one network only.
+ */
+export const receivedNoteId = (vault: { chainId: number; pool: string }, commitment: string) =>
+  `imp-rx-${vault.chainId}-${vault.pool.toLowerCase()}-${commitment.toLowerCase()}`;
+
+/** Whether a note is a payment that landed here, under that id or the one saved before 31 December 2026 (its commitment alone). */
+export const isReceivedNote = (n: Pick<PhoneNote, 'id' | 'chainId' | 'pool' | 'commitment'>) =>
+  n.id === receivedNoteId(n, n.commitment) || n.id === `imp-rx-${n.commitment.toLowerCase()}`;
 
 const sameWord = (a: string, b: string) => {
   try {
@@ -66,7 +74,7 @@ export async function openIncomingPayment(
   const commitment = opened.commitment.toLowerCase();
   const now = opts.now ?? Date.now();
   return {
-    id: receivedNoteId(commitment),
+    id: receivedNoteId(net, commitment),
     chainId: net.chainId,
     pool: net.pool,
     asset: item.asset,

@@ -425,7 +425,7 @@ function keep(slot: string, got: { payments: Incoming[]; seen: Map<string, Set<s
 
 /**
  * Payments sealed to these receive keys, in the vault, and not in the backup
- * (`known`: the commitments the backup already has). Newest first.
+ * (`known`: the notes the backup already has, each by its noteKey). Newest first.
  */
 export async function scanIncoming(
   keys: BackupIdentity[],
@@ -466,7 +466,8 @@ export async function scanIncoming(
       report?.(net.name, 0n, e);
     }
   };
-  const has = new Set([...known].map(norm));
+  // By network too: one code can be paid in on two, and holding one says nothing of the other.
+  const has = new Set([...known].map((k) => `${k.slice(0, k.indexOf(':'))}:${norm(k.slice(k.indexOf(':') + 1))}`));
   await Promise.all(
     nets.map(async (net) => {
       if (!net.memo) return;
@@ -481,7 +482,7 @@ export async function scanIncoming(
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([going, new Promise<void>((done) => (timer = setTimeout(done, waitMs)))]).finally(() => clearTimeout(timer));
-      for (const m of found.get(slot) ?? []) if (!has.has(norm(m.commitment))) out.push(m);
+      for (const m of found.get(slot) ?? []) if (!has.has(`${m.chainId}:${norm(m.commitment)}`)) out.push(m);
     }),
   );
   return out.sort((a, b) => b.at - a.at);
