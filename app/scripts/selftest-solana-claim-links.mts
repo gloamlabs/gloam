@@ -482,7 +482,7 @@ function claimerTab(w: World, dest: string, modes: Mode[]) {
       reserved.add(note.id);
       const tx: Tx = { id: w.txs.length, note: note.id, dest, blockhash: `bh${w.txs.length}`, sig: `sig${w.txs.length}`, landed: false };
       w.txs.push(tx);
-      return { wire: Uint8Array.of(tx.id), nullifiers: [note.id.toString(16).padStart(64, "0")], blockhash: tx.blockhash };
+      return { wire: Uint8Array.of(tx.id), nullifiers: [note.id.toString(16).padStart(64, "0")], blockhash: tx.blockhash, message: "" };
     },
     async send(wire) {
       const tx = w.txs[wire[0]!]!;
@@ -811,7 +811,7 @@ function claimerTab(w: World, dest: string, modes: Mode[]) {
     save: async () => undefined,
     build: async (payments) => {
       built.push(payments);
-      return { wire: Uint8Array.of(1), nullifiers: ["00".repeat(32)], blockhash: "bh" };
+      return { wire: Uint8Array.of(1), nullifiers: ["00".repeat(32)], blockhash: "bh", message: "" };
     },
     send: async () => "sig",
     release: async () => undefined,

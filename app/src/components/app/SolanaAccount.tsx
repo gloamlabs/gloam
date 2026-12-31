@@ -1173,7 +1173,7 @@ function demoPayrollEngine(network: RingsNetwork, owner: string, bal: DemoStore)
         build: async (payments) => {
           await sleep(900);
           pendingAmount = payments.reduce((s, p) => s + p.amount, 0n);
-          return { wire: new Uint8Array([1]), nullifiers: [demoSig()], blockhash: demoSig() };
+          return { wire: new Uint8Array([1]), nullifiers: [demoSig()], blockhash: demoSig(), message: "" };
         },
         send: async () => {
           await sleep(700);

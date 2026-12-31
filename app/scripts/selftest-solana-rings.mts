@@ -955,7 +955,7 @@ ok(await screening.screenOtherChainAddresses([cashOutTo, owner.address]), "other
         reserved.add(note.id);
         const tx: Tx = { id: w.txs.length, note: note.id, blockhash: `bh${w.txs.length}`, sig: `sig${w.txs.length}`, landed: false, failed: false, landsAfterChecks: 0 };
         w.txs.push(tx);
-        return { wire: Uint8Array.of(tx.id), nullifiers: [nf(note.id)], blockhash: tx.blockhash };
+        return { wire: Uint8Array.of(tx.id), nullifiers: [nf(note.id)], blockhash: tx.blockhash, message: "" };
       },
       async send(wire) {
         const tx = w.txs[wire[0]!]!;

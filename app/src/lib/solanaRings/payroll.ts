@@ -27,9 +27,10 @@
  *  - Resume without paying twice: before a batch goes to the relay, the run
  *    is saved with the notes the batch spends (their nullifiers) and the
  *    transaction's blockhash. A batch found in flight on resume is settled
- *    first: by its signature when the run has one, else by whether its notes
- *    were spent. Only once its blockhash has expired (so it can never land) and
- *    its notes are still unspent is it sent again.
+ *    first: by its signature when the run has one, else by what spent its
+ *    notes, which has to be the message signed for it (lib/solanaRings/settle).
+ *    It is sent again only once it can never land: its blockhash has expired
+ *    with its notes unspent, or another payment spent them.
  */
 import { isAddress } from "@solana/kit";
 import { readAmountText } from "@/lib/amountText";
@@ -310,6 +311,8 @@ export type Inflight = {
   nullifiers: string[];
   /** Its recent blockhash: once that expires it can never land. */
   blockhash: string;
+  /** The message that was signed, base64: tells it from another payment that spent the same notes. */
+  message?: string;
   signature?: string;
   at: number;
 };
@@ -421,7 +424,8 @@ export function isRelayRefusal(e: unknown): e is RelayRefusal {
   return Boolean(r) && typeof r!.status === "number" && typeof r!.code === "string" && typeof r!.maybeSent === "boolean";
 }
 
-export type Built = { wire: Uint8Array; nullifiers: string[]; blockhash: string };
+/** `message`: the message that was signed, base64. */
+export type Built = { wire: Uint8Array; nullifiers: string[]; blockhash: string; message: string };
 
 export type InflightResult =
   | { state: "landed"; signature?: string }
@@ -429,9 +433,9 @@ export type InflightResult =
   | { state: "failed"; message: string }
   /** It may still land: check again shortly. */
   | { state: "pending" }
-  /** Its blockhash expired and its notes are unspent: it never landed and never will. */
+  /** It never landed and never will: its blockhash expired with its notes unspent, or another payment spent them. */
   | { state: "dropped" }
-  /** Can't tell (its notes are not in this account's history). */
+  /** Can't tell what spent its notes, or whether anything did. */
   | { state: "unknown" };
 
 export type PayrollDeps = {
@@ -578,7 +582,7 @@ export async function runPayroll(run: PayrollRun, deps: PayrollDeps): Promise<Pa
     }
 
     // Saved before it is sent: a tab closed from here on resumes by checking it.
-    run.inflight = { rows: idx, nullifiers: built.nullifiers, blockhash: built.blockhash, at: deps.now() };
+    run.inflight = { rows: idx, nullifiers: built.nullifiers, blockhash: built.blockhash, message: built.message, at: deps.now() };
     setRows(run, idx, { status: "sending", reason: undefined });
     try {
       await changed(true);
@@ -710,6 +714,7 @@ export function isRun(v: unknown): v is PayrollRun {
         Array.isArray(r!.inflight.rows) &&
         r!.inflight.rows.every((i) => Number.isInteger(i) && i >= 0 && i < r!.rows!.length) &&
         Array.isArray(r!.inflight.nullifiers) &&
-        typeof r!.inflight.blockhash === "string"))
+        typeof r!.inflight.blockhash === "string" &&
+        (r!.inflight.message === undefined || typeof r!.inflight.message === "string")))
   );
 }

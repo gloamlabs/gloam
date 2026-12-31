@@ -70,7 +70,9 @@ import {
   type Landing,
   type LandingDeps,
 } from "./landing";
+import type { Built } from "./payroll";
 import { FAILED_ON_CHAIN, LAST_PAYMENT_LANDED, NOT_SAVED, NOT_SENT } from "./send";
+import { bytesToBase64, containsBytes, settleInflight, type Handed } from "./settle";
 import { canSignOnly, signOnlySolana, signOrSendSolana, signSolanaMessage, type SolanaAccount, type SolanaWallet } from "@/lib/solanaWallet";
 
 const COMPUTE_BUDGET = "ComputeBudget111111111111111111111111111111" as Address;
@@ -826,15 +828,15 @@ async function accountCipher(s: RingsSession, domain?: string) {
 
 /**
  * A built transaction, signed by the private account, with the nullifiers of
- * the notes it spends (from `unspent`, read before the build) and its
- * blockhash: what tells later whether it landed. Refused, and its notes freed,
+ * the notes it spends (from `unspent`, read before the build), its blockhash
+ * and the message itself: what tells later whether it landed. Refused, and its notes freed,
  * when those can't be read.
  */
 async function checkedBuild(
   s: RingsSession,
   unspent: readonly { nullifier: Uint8Array }[],
   tx: Transaction
-): Promise<{ wire: Uint8Array; nullifiers: string[]; blockhash: string }> {
+): Promise<Built> {
   const message = new Uint8Array(tx.messageBytes);
   const nullifiers = unspent.filter((u) => containsBytes(message, u.nullifier)).map((u) => hex(u.nullifier));
   const blockhash = (getCompiledTransactionMessageDecoder().decode(tx.messageBytes) as { lifetimeToken?: string }).lifetimeToken;
@@ -842,7 +844,7 @@ async function checkedBuild(
     await reloadWallet(s);
     throw new Error("This payment couldn't be checked before sending, so it wasn't sent.");
   }
-  return { wire: await ownerSigned(s, tx), nullifiers, blockhash };
+  return { wire: await ownerSigned(s, tx), nullifiers, blockhash, message: bytesToBase64(message) };
 }
 
 async function reloadWallet(s: RingsSession): Promise<void> {
@@ -1346,14 +1348,6 @@ export async function registeredMany(s: RingsSession, owners: readonly string[])
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
-function containsBytes(hay: Uint8Array, needle: Uint8Array): boolean {
-  outer: for (let i = 0; i + needle.length <= hay.length; i++) {
-    for (let j = 0; j < needle.length; j++) if (hay[i + j] !== needle[j]) continue outer;
-    return true;
-  }
-  return false;
-}
-
 /**
  * One private transfer of `asset` paying each of `payments` (one to fifteen
  * Gloam private accounts), built and signed by the private account, not sent.
@@ -1365,7 +1359,7 @@ export async function buildPayments(
   s: RingsSession,
   asset: RingsAsset,
   payments: readonly PayrollPayment[]
-): Promise<{ wire: Uint8Array; nullifiers: string[]; blockhash: string }> {
+): Promise<Built> {
   const relay = await relayInfo();
   // a claim link's one-time account has no registry record: it is paid by its shielded address
   const recipients = await Promise.all(payments.map((p) => payrollDestination(s.network, p)));
@@ -1407,60 +1401,34 @@ export async function confirmPayments(s: RingsSession, signature: string): Promi
 
 const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
 
-/**
- * Where a payment left in flight stands (a closed tab, a lost answer). By its
- * signature when there is one; else by its notes: spent means it landed. It
- * counts as dropped only once its blockhash has expired (so it can never land)
- * and, read up to then, its notes are still unspent.
- */
-export async function settlePayments(
-  s: RingsSession,
-  f: { signature?: string; nullifiers: readonly string[]; blockhash: string }
-): Promise<import("./payroll").InflightResult> {
-  if (f.signature) {
-    const st = await proxyRpc<{ value: ({ err: unknown; confirmationStatus?: string | null; slot: number } | null)[] }>("getSignatureStatuses", [
-      [f.signature],
-      { searchTransactionHistory: true },
-    ]);
-    const v = st.value?.[0];
-    if (v) {
-      if (v.err) {
-        await releaseNotes(s, f.nullifiers);
-        return { state: "failed", message: "That batch failed on Solana, so nobody in it was paid. Resume to try again." };
-      }
-      if (v.confirmationStatus !== "confirmed" && v.confirmationStatus !== "finalized") return { state: "pending" };
-      await syncRings(s, BigInt(v.slot));
-      return { state: "landed", signature: f.signature };
-    }
-  }
-  const spentBy = async (): Promise<{ spent: boolean; signature?: string; known: boolean }> => {
-    const mine = new Map(s.wallet.utxos().map((u) => [hex(u.nullifier), u.spent]));
-    const known = f.nullifiers.every((n) => mine.has(n));
-    const spent = f.nullifiers.some((n) => mine.get(n) === true);
-    let signature: string | undefined;
-    if (spent) {
-      try {
-        const page = await s.client.getShieldedTransactionsByNullifiers({ nullifiers: f.nullifiers.map(fromHex) as never });
-        signature = page.data[0]?.signature as string | undefined;
-      } catch {
-        signature = undefined; // paid either way; the signature is a nicety
-      }
-    }
-    return { spent, known, ...(signature ? { signature } : {}) };
-  };
-  await syncRings(s);
-  const now = await spentBy();
-  if (now.spent) return { state: "landed", ...(now.signature ? { signature: now.signature } : {}) };
-  const valid = await proxyRpc<{ value: boolean }>("isBlockhashValid", [f.blockhash, { commitment: "confirmed" }]);
-  if (valid.value) return { state: "pending" };
-  // Expired: from here it can never land. Read up to now and look once more.
-  const slot = await proxyRpc<number>("getSlot", [{ commitment: "confirmed" }]);
-  await syncRings(s, BigInt(slot));
-  const after = await spentBy();
-  if (after.spent) return { state: "landed", ...(after.signature ? { signature: after.signature } : {}) };
-  if (!after.known) return { state: "unknown" };
-  await releaseNotes(s, f.nullifiers);
-  return { state: "dropped" };
+/** Where a payment left in flight stands (a closed tab, a lost answer): the rules are lib/solanaRings/settle's. */
+export async function settlePayments(s: RingsSession, f: Handed): Promise<import("./payroll").InflightResult> {
+  return settleInflight(f, {
+    status: async (signature) => {
+      const st = await proxyRpc<{ value: ({ err: unknown; confirmationStatus?: string | null; slot: number } | null)[] }>("getSignatureStatuses", [
+        [signature],
+        { searchTransactionHistory: true },
+      ]);
+      const v = st.value?.[0];
+      if (!v) return { state: "unseen" };
+      if (v.err) return { state: "failed" };
+      if (v.confirmationStatus !== "confirmed" && v.confirmationStatus !== "finalized") return { state: "waiting" };
+      return { state: "landed", slot: BigInt(v.slot) };
+    },
+    sync: (slot) => syncRings(s, slot),
+    notes: () => new Map(s.wallet.utxos().map((u) => [hex(u.nullifier), u.spent])),
+    spending: async () => {
+      const page = await s.client.getShieldedTransactionsByNullifiers({ nullifiers: f.nullifiers.map(fromHex) as never });
+      return { slot: page.context.slot, txs: page.data };
+    },
+    blockhashValid: async () => {
+      const r = await proxyRpc<{ value?: unknown }>("isBlockhashValid", [f.blockhash, { commitment: "confirmed" }]);
+      if (typeof r.value !== "boolean") throw new Error("Solana is slow to answer. Try again in a minute.");
+      return r.value;
+    },
+    slot: async () => BigInt(await proxyRpc<number>("getSlot", [{ commitment: "confirmed" }])),
+    release: () => releaseNotes(s, f.nullifiers),
+  });
 }
 
 type Reservations = {
