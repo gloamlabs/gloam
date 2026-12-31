@@ -799,6 +799,8 @@ await test('the rules on their own: what the notes say, whose payment it is, how
   assert.ok(paysThese(t(['0xb', '6'], ['0xa', '5']), 'usdc', pays));
   for (const x of [t(['0xa', '5']), t(['0xa', '6'], ['0xb', '5']), t(['0xa', '5'], ['0xb', '6'], ['0xc', '1']), t()]) assert.ok(!paysThese(x, 'usdc', pays));
   assert.ok(!paysThese(t(['0xb', '6'], ['0xa', '5']), 'usdt', pays));
+  assert.ok(paysThese(t(['0xa', '8'], ['0xb', '6']), 'usdc', [...pays, ['0x0a', '3']]), 'someone paid twice is one total in the history');
+  assert.ok(!paysThese(t(['0xa', '5'], ['0xb', '6']), 'usdc', [...pays, ['0x0a', '3']]));
   assert.equal(await fits(28, async (n) => 8 + 2 * n), 28);
   assert.equal(await fits(28, async (n) => 8 + 7 * n), 8);
   assert.equal(await fits(3, async () => 65), 0);

@@ -65,12 +65,20 @@ export async function fits(n, actionsFor, cap = STARKNET_MAX_ACTIONS) {
   }
 }
 
+/** Who got what, by account: someone paid twice in one transaction is one total, as the history gives it. */
+function totals(pays) {
+  const out = new Map();
+  for (const [to, amount] of pays) out.set(BigInt(to), (out.get(BigInt(to)) ?? 0n) + BigInt(amount));
+  return out;
+}
+
 /** Whether one transaction of the account's history pays exactly these people these amounts, whoever made it. */
 export function paysThese(t, assetId, pays) {
-  const sent = t.actions.filter((a) => a.type === 'transferSent').map((a) => (a.asset === assetId && a.other && a.amount ? `${BigInt(a.other)}:${a.amount}` : null));
-  if (sent.length !== pays.length || sent.includes(null)) return false;
-  const want = pays.map(([to, amount]) => `${BigInt(to)}:${amount}`).sort();
-  return sent.sort().every((x, i) => x === want[i]);
+  const sent = t.actions.filter((a) => a.type === 'transferSent');
+  if (!sent.length || !pays.length || !sent.every((a) => a.asset === assetId && a.other && a.amount)) return false;
+  const got = totals(sent.map((a) => [a.other, a.amount]));
+  const want = totals(pays);
+  return got.size === want.size && [...want].every(([to, amount]) => got.get(to) === amount);
 }
 
 /**
