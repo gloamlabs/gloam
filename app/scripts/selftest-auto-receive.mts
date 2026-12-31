@@ -19,6 +19,8 @@
  *    from where the last one stopped
  *  - the parts of a payment sent from several of the payer's balances land
  *    as one payment, their amounts added up (lib/multiNotePay)
+ *  - the same payment code paid in on two networks is two payments, each
+ *    counted, secured and said on its own
  *  - signed out, nothing is read or saved
  *  - whether a payment is in the vault, and spent, is looked up in the vault's
  *    logs here (lib/vaultState): no read to the chain names one note
@@ -155,11 +157,11 @@ function post(commitment: Hex, ticket: string, block: bigint) {
 }
 
 /** A payment of `wei` ETH: its note's secret and commitment, as a payer makes them. */
-async function payment(wei: bigint, note?: string, part?: { id: string; index: number; count: number }) {
-  const secret = poseidon.fieldToHex(BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString("hex")}`)) as Hex;
+async function payment(wei: bigint, note?: string, part?: { id: string; index: number; count: number }, on: { chainId: number; secret?: Hex } = { chainId: 1 }) {
+  const secret = on.secret ?? poseidon.fieldToHex(BigInt(`0x${Buffer.from(crypto.getRandomValues(new Uint8Array(31))).toString("hex")}`)) as Hex;
   const commitment = poseidon.fieldToHex(await notePos.noteCommitmentPoseidon(poseidon.hexToField(secret), wei, ETH)) as Hex;
   const nullifier = poseidon.fieldToHex(await notePos.noteNullifierPoseidon(poseidon.hexToField(secret), poseidon.hexToField(commitment))) as Hex;
-  const plain = pkg.encodeNotePackage(pkg.buildNotePackage({ pool: POOL, asset: ETH, amountWei: wei.toString(), secret, commitment, chainId: 1, ...(note ? { note } : {}), ...(part ? { part } : {}) }));
+  const plain = pkg.encodeNotePackage(pkg.buildNotePackage({ pool: POOL, asset: ETH, amountWei: wei.toString(), secret, commitment, chainId: on.chainId, ...(note ? { note } : {}), ...(part ? { part } : {}) }));
   return { secret, commitment: commitment.toLowerCase() as Hex, nullifier: nullifier.toLowerCase() as Hex, plain };
 }
 
@@ -172,7 +174,7 @@ async function otherTag(): Promise<string> {
 const mine = () => vault.getAllNotes().filter((n) => n.pool.toLowerCase() === POOL.toLowerCase());
 const events: unknown[] = [];
 (globalThis.window as unknown as EventTarget).addEventListener(auto.PAYMENTS_RECEIVED_EVENT, (e) => events.push((e as CustomEvent).detail));
-const movedBack: { amountWei: string }[][] = [];
+const movedBack: { chainId: number; amountWei: string }[][] = [];
 (globalThis.window as unknown as EventTarget).addEventListener(sweep.PAYMENTS_MOVED_BACK_EVENT, (e) => movedBack.push((e as CustomEvent).detail));
 
 await scope.signInAs(ME);
@@ -200,7 +202,7 @@ await test("a payment to my Gloam address lands in my balance with nothing tappe
   assert.ok(sweep.isUnsecuredClaim(n), "which the relay secures next (secureClaimsInBackground)");
   assert.equal(n.unfunded, false, "the vault said it holds it, so it counts at once");
   assert.equal(sweep.claimsToSecure([n]).length, 1, "and the background secure picks it up");
-  assert.equal(n.id, auto.receivedNoteId(p.commitment), "its id comes from the payment, the same in every tab");
+  assert.equal(n.id, auto.receivedNoteId(n, p.commitment), "its id comes from the payment, the same in every tab");
   assert.equal(events.length, 1, "the page is told");
   assert.equal(landed[0]!.noteId, n.id, "with the note, so the page can say once it is secured");
   assert.equal(localStorage.getItem([...Array(localStorage.length).keys()].map((i) => localStorage.key(i)!).find((k) => k.startsWith("gloam.receive.cursor.v1"))!), "1000", "read up to the head");
@@ -350,7 +352,7 @@ await test("a payment spent since the last read is said to be moved back, unless
     createdAt: Date.now(),
     status: "open",
     source: "local",
-    sweptFrom: { id: auto.receivedNoteId(ours.commitment), nullifier: ours.nullifier },
+    sweptFrom: { id: auto.receivedNoteId({ chainId: 1, pool: POOL }, ours.commitment), nullifier: ours.nullifier },
   } as never);
   post(ours.commitment, await receive.encryptTicketForTag(ours.plain, myTag), 2010n);
   // and one the sender moved back
@@ -401,6 +403,93 @@ await test("a code with a broken secret, posted to my address, is skipped and th
   assert.equal(localStorage.getItem(cursor), "2120", "and the read moves on past them");
 });
 
+// The payer makes a payment's secret, and ETH is the same asset everywhere, so one secret can be paid in on two networks.
+const BASE = { ...nets.getNetwork("base-mainnet"), pool: POOL, deployBlock: 100n, payMemo: { address: BOARD, deployBlock: 100n, emitsPoster: false } };
+const heldOn = (chainId: number, commitment: string) => vault.getAllNotes().filter((n) => n.chainId === chainId && n.commitment.toLowerCase() === commitment);
+/** The same secret paid in on Ethereum, then on Base: read on each in turn, with `between` run after the first. */
+async function onBoth(wei: bigint, blocks: [bigint, bigint], between: (p: Awaited<ReturnType<typeof payment>>) => Promise<void> = async () => {}) {
+  const eth = await payment(wei);
+  const base = await payment(wei, undefined, undefined, { chainId: 8453, secret: eth.secret });
+  assert.equal(base.commitment, eth.commitment, "one secret, one amount, one asset: one commitment");
+  chain.inVault.add(eth.commitment);
+  post(eth.commitment, await receive.encryptTicketForTag(eth.plain, myTag), blocks[0]);
+  chain.head = blocks[1];
+  const first = await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
+  await between(eth);
+  const logs = chain.logs;
+  chain.logs = [];
+  post(base.commitment, await receive.encryptTicketForTag(base.plain, myTag), blocks[0]);
+  const second = await auto.receiveWaitingPayments(BASE as never, ME, { client, force: true });
+  chain.logs = logs;
+  return { eth, first, second };
+}
+
+await test("one code paid in on two networks is two payments, and neither takes the other's place", async () => {
+  const { eth, first, second } = await onBoth(31n, [2122n, 2124n]);
+  assert.deepEqual([first.length, second.length], [1, 1], "both land");
+  const [a, b] = [heldOn(1, eth.commitment), heldOn(8453, eth.commitment)];
+  assert.deepEqual([a.length, b.length], [1, 1], "both are in the balance");
+  assert.notEqual(a[0]!.id, b[0]!.id);
+  assert.notEqual(auto.receivedNoteId({ chainId: 1, pool: POOL }, eth.commitment), auto.receivedNoteId({ chainId: 1, pool: BOARD }, eth.commitment), "nor do a network's two vaults share a name");
+  assert.deepEqual([first[0]!.noteId, second[0]!.noteId], [a[0]!.id, b[0]!.id], "each said with its own note");
+  assert.ok(sweep.isUnsecuredClaim(a[0]!) && sweep.isUnsecuredClaim(b[0]!), "and each is secured on its own");
+});
+
+await test("securing it on one network says nothing of the other", async () => {
+  const { eth, second } = await onBoth(33n, [2125n, 2126n], async (p) => {
+    const note = heldOn(1, p.commitment)[0]!;
+    await shield.saveLocalNote({ ...note, id: "swp-33", commitment: `0x${"ce".repeat(32)}`, secret: `0x${"02".repeat(31)}`, sweptFrom: { id: note.id, nullifier: p.nullifier } } as never);
+    await shield.updateLocalNote(note.id, { status: "recovered", secured: true });
+  });
+  assert.equal(second.length, 1);
+  const none = { chainId: 1, pool: null } as never;
+  await sweep.reconcileClaims(none).catch(() => false);
+  assert.equal(heldOn(1, eth.commitment)[0]!.status, "recovered", "the one that was secured stays so");
+  const left = heldOn(8453, eth.commitment)[0]!;
+  assert.ok(sweep.isUnsecuredClaim(left), "the other still counts, and is still to be secured");
+});
+
+await test("the sender moving one back is said, though the same code was secured on another network", async () => {
+  const eth = await payment(35n);
+  await shield.saveLocalNote({ id: "swp-35", chainId: 1, pool: POOL, asset: ETH, amountWei: "35", commitment: `0x${"cf".repeat(32)}`, secret: `0x${"03".repeat(31)}`, bound: true, scheme: "poseidon", from: ME, createdAt: Date.now(), status: "open", source: "local", sweptFrom: { id: `imp-rx-${eth.commitment}`, nullifier: eth.nullifier } } as never);
+  chain.inVault.add(eth.commitment);
+  chain.spent.add(eth.nullifier);
+  const logs = chain.logs;
+  chain.logs = [];
+  const before = movedBack.length;
+  // on Ethereum it was moved from here, by the name payments had before 31 December 2026
+  post(eth.commitment, await receive.encryptTicketForTag(eth.plain, myTag), 2127n);
+  chain.head = 2127n;
+  await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
+  assert.equal(movedBack.length, before, "moved from here on its own network");
+  // one whose move names only the old id
+  const named = await payment(36n);
+  await shield.saveLocalNote({ id: "swp-36", chainId: 1, pool: POOL, asset: ETH, amountWei: "36", commitment: `0x${"d0".repeat(32)}`, secret: `0x${"04".repeat(31)}`, bound: true, scheme: "poseidon", from: ME, createdAt: Date.now(), status: "open", source: "local", sweptFrom: { id: `imp-rx-${named.commitment}`, nullifier: `0x${"05".repeat(32)}` } } as never);
+  chain.inVault.add(named.commitment);
+  chain.spent.add(named.nullifier);
+  chain.logs = [];
+  post(named.commitment, await receive.encryptTicketForTag(named.plain, myTag), 2128n);
+  chain.head = 2128n;
+  await auto.receiveWaitingPayments(NET as never, ME, { client, force: true });
+  assert.equal(movedBack.length, before, "known by the old name too");
+  chain.logs = [];
+  post(eth.commitment, await receive.encryptTicketForTag((await payment(35n, undefined, undefined, { chainId: 8453, secret: eth.secret })).plain, myTag), 2128n);
+  chain.head = 2128n;
+  await auto.receiveWaitingPayments(BASE as never, ME, { client, force: true });
+  chain.logs = logs;
+  assert.deepEqual(movedBack.slice(before).map((l) => l.map((p) => [p.chainId, p.amountWei])), [[[8453, "35"]]], "on Base it was not");
+});
+
+await test("a payment saved before under its old name isn't saved again", async () => {
+  const p = await payment(37n);
+  chain.inVault.add(p.commitment);
+  await shield.saveLocalNote({ id: `imp-rx-${p.commitment}`, chainId: 1, pool: POOL, asset: ETH, amountWei: "37", commitment: p.commitment, secret: p.secret, nullifier: p.nullifier, bound: true, scheme: "poseidon", from: ME, createdAt: Date.now(), status: "open", source: "local" } as never);
+  post(p.commitment, await receive.encryptTicketForTag(p.plain, myTag), 2129n);
+  chain.head = 2129n;
+  assert.deepEqual(await auto.receiveWaitingPayments(NET as never, ME, { client, force: true }), []);
+  assert.equal(heldOn(1, p.commitment).length, 1, "one payment, counted once");
+});
+
 await test("a payment sent from several of the payer's balances lands as one", async () => {
   // lib/multiNotePay: two private payments, each sealed with "part i of 2" of one id
   const id = "0a1b2c3d";
@@ -422,7 +511,7 @@ await test("a payment sent from several of the payer's balances lands as one", a
   assert.equal(one.amountWei, "2500000000000000000");
   assert.deepEqual(one.part, { id, count: 2, indexes: [1, 2], amounts: { 1: "2000000000000000000", 2: "500000000000000000" } });
   assert.equal(one.note, "rent");
-  assert.deepEqual([...one.noteIds!].sort(), [auto.receivedNoteId(a.commitment), auto.receivedNoteId(b.commitment)].sort(), "both notes, so the page says once both are secured");
+  assert.deepEqual([...one.noteIds!].sort(), [a, b].map((x) => auto.receivedNoteId({ chainId: 1, pool: POOL }, x.commitment)).sort(), "both notes, so the page says once both are secured");
   assert.ok(mine().some((n) => n.commitment.toLowerCase() === a.commitment) && mine().some((n) => n.commitment.toLowerCase() === b.commitment), "each part is its own note in the balance");
   assert.equal(landed.find((p) => !p.part)!.label, "1.00 ETH");
 });
