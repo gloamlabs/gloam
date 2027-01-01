@@ -10,6 +10,7 @@ import { STELLAR_TEAM_MAX } from "@gloamtrade/sdk";
 import { STELLAR_LIVE } from "@/lib/stellarLive";
 import { PAYROLL_PROOF_MAX } from "@/lib/starknetPrivacy/payroll";
 import { STARKNET_DOCS_NAME } from "../starknet/starknetDocs";
+import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
 
 export const metadata: Metadata = {
   title: "Private payroll",
@@ -25,11 +26,12 @@ export default function DocsPayrollPage() {
       glance={[
         { label: "People per run", value: "Up to 200" },
         { label: "Time", value: "About 8 seconds each" },
-        { label: "Fee", value: "Free" },
+        { label: "You pay", value: "The network cost" },
         { label: "The public sees", value: "No names, no amounts" },
       ]}
       quickLinks={[
         { href: "/app/payroll", label: "Open payroll" },
+        { href: "#cost", label: "What it costs" },
         { href: "#csv", label: "List format" },
         { href: "#import", label: "Import a pay run" },
         { href: "#schedules", label: "Schedules" },
@@ -56,7 +58,8 @@ export default function DocsPayrollPage() {
           them.
         </li>
         <li>
-          <strong>Press Pay</strong> and keep the tab open. Keep{" "}
+          <strong>Press Pay</strong> and keep the tab open. The{" "}
+          <a href="#cost">network cost</a> is shown next to your balance first. Keep{" "}
           <Link href="/docs/private-pay#relay">Hide my wallet</Link> on so Gloam sends each
           payment and your wallet stays out of it.
         </li>
@@ -65,6 +68,31 @@ export default function DocsPayrollPage() {
           every payment.
         </li>
       </ol>
+
+      <h2 id="cost">What it costs</h2>
+      <p>
+        Gloam takes no fee on a run. You pay what the network charges to send it, with about 20% on top in case
+        its price moves while the run goes. What is left of that isn&apos;t returned. Cashing out costs the person
+        who does it {CASH_OUT_FEE_PERCENT}.
+      </p>
+      <ul>
+        <li>
+          <strong>With Hide my wallet on,</strong> the page shows the cost before you pay, in the currency of the
+          run. It leaves your private balance first, before anyone is paid, and it is never taken twice, even if the
+          tab closes.
+        </li>
+        <li>
+          <strong>With it off,</strong> your own wallet sends each payment and pays the network itself.
+        </li>
+        <li>
+          <strong>What it shows:</strong> one cash out to Gloam&apos;s treasury, with its amount. Your wallet, the
+          people and their pay stay out of it. The amount can hint at how many people were paid.
+        </li>
+        <li>
+          <strong>If a run stops,</strong> what you paid keeps sending it for 7 days. After that, resuming it uses
+          Gloam&apos;s shared hourly limit.
+        </li>
+      </ul>
 
       <h2 id="csv">List format</h2>
       <p>One person per line. A header row is optional.</p>

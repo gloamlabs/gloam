@@ -661,6 +661,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-passkey-wrap.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-pay-no-empty-flash.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-payroll.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-payroll-gas.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-payroll-schedules.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-people.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-portfolio-value.mts
