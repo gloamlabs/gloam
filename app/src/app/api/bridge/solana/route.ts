@@ -32,8 +32,10 @@ import { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK } from "@/lib/solanaRings/co
 import { noteRelayQuote } from "@/lib/relayLedger";
 import {
   RELAY_DEPOSIT_ADDRESS,
+  bridgePausedMessage,
   fetchRelayQuote,
   relayDepositAddress,
+  relayChainOff,
   relayError,
   relayFees,
   relayRequestId,
@@ -184,6 +186,7 @@ export async function POST(req: Request) {
     const { code, message } = relayError(data);
     // Why Relay said no, for the logs: its code and words, the route, never an address or the amount.
     console.warn("[bridge/solana] Relay refused the quote", { status: answer.status, code, message, from: chain.id, token: token.symbol, lands: asset.id, wallet: fromWallet, preview });
+    if (!answer.ok && relayChainOff(data)) return fail(503, bridgePausedMessage(chain.name, "Solana"));
     const why = relayRefusal({ code, message }, { symbol: token.symbol, chain: chain.name, lands: asset.symbol });
     return fail(why ? 400 : 502, why ?? ROUTE_BUSY);
   }

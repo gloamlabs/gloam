@@ -132,6 +132,43 @@ const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url),
 
 // ------------------------------------------------------------------ the older pause, on the EVM vaults alone
 DEPOSIT_PAUSE.all = false;
+// Reopened while Relay still has a network off (it brings them back one at a time): the bring-in names
+// the route, and never says to try the same one again.
+{
+  const real = globalThis.fetch;
+  const warn = console.warn;
+  console.warn = () => {};
+  globalThis.fetch = (async (i: string | URL | Request) => {
+    const url = i instanceof Request ? i.url : String(i);
+    if (!url.startsWith("https://api.relay.link/quote")) throw new Error("no network in this part");
+    return Response.json({ message: "Chain Disabled", errorCode: "CHAIN_DISABLED" }, { status: 400 });
+  }) as typeof fetch;
+  const was = process.env.NEXT_PUBLIC_DEPOSITS_OPEN;
+  process.env.NEXT_PUBLIC_DEPOSITS_OPEN = "1";
+  try {
+    const { POST } = await import("../src/app/api/bridge/quote/route");
+    const wallet = "0x1111111111111111111111111111111111111111";
+    const r = await POST(
+      new Request("https://www.gloam.trade/api/bridge/quote", {
+        method: "POST",
+        headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "x-forwarded-for": "198.51.100.10" },
+        body: JSON.stringify({ network: "base-mainnet", chainId: 42161, symbol: "USDC", amount: "10", recipient: wallet, refundTo: wallet }),
+      })
+    );
+    const j = (await r.json()) as { error?: { message?: string } };
+    assert.deepEqual(
+      [r.status, j.error?.message],
+      [503, "The bridge from Arbitrum to Base is paused right now. Pay from another network, or try again later."],
+      "a network Relay still has off is named"
+    );
+    n++;
+  } finally {
+    globalThis.fetch = real;
+    console.warn = warn;
+    if (was === undefined) delete process.env.NEXT_PUBLIC_DEPOSITS_OPEN;
+    else process.env.NEXT_PUBLIC_DEPOSITS_OPEN = was;
+  }
+}
 for (const net of mainnets) { assert.equal(depositsPaused(net), true, `${net.key}: paused`); n++; }
 for (const net of testnets) { assert.equal(depositsPaused(net), false, `${net.key}: testnet stays open`); n++; }
 process.env.NEXT_PUBLIC_DEPOSITS_OPEN = "1";

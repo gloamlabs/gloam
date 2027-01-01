@@ -1105,6 +1105,10 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     res = await post(base);
     json = (await res.json()) as typeof json;
     ok(/under the minimum/.test(json.error?.message ?? ""), "under the minimum: says so");
+    relayReply = () => ({ message: "Chain Disabled", errorCode: "CHAIN_DISABLED" });
+    res = await post(base);
+    json = (await res.json()) as typeof json;
+    ok(res.status === 503 && /^The bridge from .+ to Solana is paused right now\. /.test(json.error?.message ?? ""), "a network Relay still has off is named, and no other amount or token is suggested");
     relayReply = () => ({ message: "Internal error", errorCode: "UNKNOWN_ERROR" });
     res = await post(base);
     json = (await res.json()) as typeof json;

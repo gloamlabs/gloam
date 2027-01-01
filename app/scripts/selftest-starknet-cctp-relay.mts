@@ -204,6 +204,9 @@ try {
   eq([bad.status, bad.body.error?.message], [502, "The bridge couldn't make a route right now. Try again."], "an answer that differs from the order is refused");
   relayAnswer = { status: 400, body: { message: "Amount is too low", errorCode: "AMOUNT_TOO_LOW" } };
   eq((await post(good, "198.51.100.23")).body.error?.message, "That amount is too small to bridge. Try a little more.", "Relay's own refusal, plainly");
+  relayAnswer = { status: 400, body: { message: "Chain Disabled", errorCode: "CHAIN_DISABLED" } };
+  const off = await post(good, "198.51.100.26");
+  eq([off.status, off.body.error?.message], [503, "The bridge from Robinhood Chain to Starknet is paused right now. Pay from another network, or try again later."], "a network Relay still has off is named");
   // words that mention an amount, to show v3's errorCode decides, not the words
   relayAnswer = { status: 401, body: { message: "Unauthorized: invalid API key amount", errorCode: "UNAUTHORIZED_QUOTE" } };
   eq((await post(good, "198.51.100.25")).body.error?.message, "The bridge couldn't make a route right now. Try again.", "a key Relay refuses is never told as a small amount");

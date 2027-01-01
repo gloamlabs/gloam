@@ -43,7 +43,7 @@ import {
 import { displayAmount } from "@/lib/amountShort";
 import { originChain } from "@/lib/originChains";
 import { noteRelayQuote } from "@/lib/relayLedger";
-import { fetchRelayQuote, relayAmountRefusal, relayError, relayFees, relayRequestId, relayStepTx } from "@/lib/relayQuote";
+import { bridgePausedMessage, fetchRelayQuote, relayAmountRefusal, relayChainOff, relayError, relayFees, relayRequestId, relayStepTx } from "@/lib/relayQuote";
 import { serverTransport } from "@/lib/serverRpc";
 import { buildSolanaTx, type RelaySolanaInstruction } from "@/lib/solanaTx";
 import { screenAddresses, screenOtherChainAddresses } from "@/lib/screeningServer";
@@ -267,6 +267,7 @@ export async function POST(req: Request) {
     data = answer.data;
     if (!answer.ok) {
       console.warn("[bridge/private] Relay refused the order", { status: answer.status, code: relayError(data).code, from: chain.id });
+      if (relayChainOff(data)) return fail(503, bridgePausedMessage(chain.name, dest.chain));
       return fail(502, relayAmountRefusal(data) ? "That amount is too small to bridge. Try a little more." : ROUTE_BUSY);
     }
   } catch {

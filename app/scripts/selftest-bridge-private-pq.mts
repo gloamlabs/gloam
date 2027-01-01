@@ -457,6 +457,14 @@ await test("Relay that cannot price it says so plainly", async () => {
   assert.equal((await res.json()).error.message, "That amount is too small to bridge. Try a little more.");
 });
 
+await test("a network Relay still has off is named, not called a busy route", async () => {
+  fresh();
+  relayAnswer = () => ({ status: 400, json: { message: "Chain Disabled", errorCode: "CHAIN_DISABLED" } });
+  const res = await proute.POST(post(order()));
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error.message, "The bridge from Arbitrum to Base is paused right now. Pay from another network, or try again later.");
+});
+
 await test("with no Relay key the route is switched off: nothing read, nothing ordered", async () => {
   fresh();
   delete env.RELAY_API_KEY;

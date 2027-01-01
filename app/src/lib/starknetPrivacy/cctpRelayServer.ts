@@ -7,7 +7,7 @@ import "server-only";
  */
 import { isAddress } from "viem";
 import { RELAY_REFERRER, bridgeFeeSetting, relayAppFees } from "@/lib/bridge";
-import { fetchRelayQuote, relayAmountRefusal, relayError, relayFees, relayRequestId, relayStepTx, type RelayQuoteAnswer } from "@/lib/relayQuote";
+import { bridgePausedMessage, fetchRelayQuote, relayAmountRefusal, relayChainOff, relayError, relayFees, relayRequestId, relayStepTx, type RelayQuoteAnswer } from "@/lib/relayQuote";
 import { RELAY_HOP, relayHopCalls, type RelayBringInQuote, type RelaySource, type RelaySourceToken } from "./cctpRelay";
 
 const APPROVE = "0x095ea7b3";
@@ -124,6 +124,7 @@ export async function relayOrder(input: RelayOrderInput, fetcher: typeof fetch =
   }
   if (!answer.ok) {
     console.warn("[starknet/cctp/relay] Relay refused the order", { status: answer.status, code: relayError(answer.data).code, from: input.source.chainId });
+    if (relayChainOff(answer.data)) return { ok: false, status: 503, message: bridgePausedMessage(input.source.name, "Starknet") };
     return { ok: false, status: 502, message: relayAmountRefusal(answer.data) ? "That amount is too small to bridge. Try a little more." : "The bridge couldn't make a route right now. Try again." };
   }
   const read = readRelayOrder(answer.data, input);
