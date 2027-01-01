@@ -1149,9 +1149,11 @@ export function PayrollView() {
                       </span>
                     </p>
                     <p className="mt-1.5 text-[13px] text-mute">
-                      {remaining === 0
-                        ? "Keep this tab open."
-                        : `About ${minutes(remaining)} min left. Keep this tab open.`}
+                      {!running
+                        ? `${people(remaining)} left to pay.`
+                        : remaining === 0
+                          ? "Keep this tab open."
+                          : `About ${minutes(remaining)} min left. Keep this tab open.`}
                     </p>
                   </div>
                   <p className="tnum shrink-0 pt-6 text-right text-[13px] text-mute">
