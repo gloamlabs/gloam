@@ -125,11 +125,11 @@ export default function PrivateYieldPaperPage() {
 
             <Section s={S.problem}>
               <p>
-                Put dollars into a lending market on a public chain and you publish a savings statement. Anyone can read the
+                Put dollars into a lending market on a public chain and you publish your own account statement. Anyone can read the
                 address, how much went in, on which day, what it has earned, and the day it left.
               </p>
               <p>
-                For a person, that is their savings in public. For a company, it is the runway, the size of the next payroll
+                For a person, that is what they own, in public. For a company, it is the runway, the size of the next payroll
                 and the day it gets paid.
               </p>
               <p>
@@ -151,7 +151,7 @@ export default function PrivateYieldPaperPage() {
               </p>
               <Sub>What someone can do with it</Sub>
               <ul>
-                <li>Keep savings that nobody can look up.</li>
+                <li>Earn on money that nobody can look up.</li>
                 <li>Pay anyone on Gloam from money that is earning, as privately as today.</li>
                 <li>Hold a team’s payroll money and let it earn until payday.</li>
               </ul>
@@ -202,8 +202,8 @@ export default function PrivateYieldPaperPage() {
               <Terms
                 items={[
                   { term: "The same odd number twice", body: "Shares are counted to eighteen decimal places. If someone puts in an odd number of shares and later takes out that exact number, the two ends match. The app will buy round numbers of shares, and will warn before a cash out that matches a deposit." },
-                  { term: "A small crowd", body: "A payment hides among everything in the Gloam vault. A cash out from savings hides among fewer: the people earning through the same lending vault. That is why we want to open with one lending vault instead of ten. The crowd is small today, and it will be small at the start." },
-                  { term: "Bad timing", body: "Money that leaves minutes after it arrived is easy to match. Money that stays is harder to match. Saving helps here, because savings stay." },
+                  { term: "A small crowd", body: "A payment hides among everything in the Gloam vault. A cash out from yields hides among fewer: the people earning through the same lending vault. That is why we want to open with one lending vault instead of ten. The crowd is small today, and it will be small at the start." },
+                  { term: "Bad timing", body: "Money that leaves minutes after it arrived is easy to match. Money that stays is harder to match. Yields help here, because money that earns tends to stay." },
                 ]}
               />
               <Note>
@@ -272,7 +272,7 @@ export default function PrivateYieldPaperPage() {
 
             <Section s={S.cost}>
               <p>
-                Gloam takes nothing when you add money or pay someone, and 0.5% when you cash out. That matters for savings. At
+                Gloam takes nothing when you add money or pay someone, and 0.5% when you cash out. That matters for yields. At
                 4.4% a year, what a large USDC lending vault on Base paid on 28 December 2026, it takes about six weeks of
                 interest to cover the fee. Money you need back next week should not go in.
               </p>
@@ -317,7 +317,7 @@ export default function PrivateYieldPaperPage() {
 
             <Section s={S.status}>
               <Pairs rows={STATUS} />
-              <Pull>Saving is nobody else’s business. It should stay that way when the money works.</Pull>
+              <Pull>What you earn is nobody else’s business. It should stay that way when the money works.</Pull>
               <p>If you hold dollars for a team, run a lending vault or review contracts, we want to hear what is wrong with this.</p>
               <p className="wp-sign">
                 gloam.trade · <a href="mailto:hello@gloam.trade">hello@gloam.trade</a> ·{" "}

@@ -8,7 +8,7 @@ import { Cite, Eq, Fig, Formal, PaperTable, Proof, Sec, Stand, V, type PaperSect
 
 /**
  * The whitepaper's text. Every statement about Gloam is read from the contracts
- * and circuits in this repo; numbers from the savings test come from a run on a
+ * and circuits in this repo; numbers from the yields test come from a run on a
  * copy of Base on 29 December 2026; the claims in sections 5, 7, 9 and 10 are
  * walked through by docs/whitepaper/model.mjs. Change those together.
  */
@@ -18,7 +18,7 @@ const POOLS = joinNames([...(SOLANA_RINGS_ENABLED ? [SOLANA_NAME] : []), ...(STA
 
 const S = {
   abstract: { id: "abstract", n: "01", title: "What a position gives away", short: "Abstract" },
-  example: { id: "example", n: "02", title: "One savings account, two views", short: "A worked example" },
+  example: { id: "example", n: "02", title: "One month of yield, two views", short: "A worked example" },
   balance: { id: "balance", n: "03", title: "A private balance", short: "A private balance" },
   moves: { id: "moves", n: "04", title: "Four moves", short: "Four moves" },
   backed: { id: "backed", n: "05", title: "Every note is backed", short: "Backing" },
@@ -82,16 +82,16 @@ export function PaperBody() {
           widths={["27%", "53%", "20%"]}
           rows={[
             ["Pay, payroll, swaps, proofs, agent payments", <>Vaults on {PQ_MAINNET_NAMES}, with post-quantum proofs since 9 December 2026{POOLS ? <>; {POOLS} on each network&#39;s own privacy pool</> : null}</>, <Stand key="s" on>Live</Stand>],
-            ["Savings", "Deposit, payment and cash out on a copy of Base, against the live vault and a live lending vault, 29 December 2026", <Stand key="s">Tested, not open</Stand>],
-            ["Staked coins", "Same contract path as savings. No test of its own yet", <Stand key="s">Designed</Stand>],
+            ["Yields", "Deposit, payment and cash out on a copy of Base, against the live vault and a live lending vault, 29 December 2026", <Stand key="s">Tested, not open</Stand>],
+            ["Staked coins", "Same contract path as yields. No test of its own yet", <Stand key="s">Designed</Stand>],
             ["Borrowing", "Section 11", <Stand key="s">Outline</Stand>],
             ["Trading with leverage", "Section 12", <Stand key="s">Research</Stand>],
-            ["Outside review of the post-quantum and savings contracts", "Internal tests only so far (section 15)", <Stand key="s">Needed before savings open</Stand>],
+            ["Outside review of the post-quantum and yield contracts", "Internal tests only so far (section 15)", <Stand key="s">Needed before yields open</Stand>],
           ]}
         />
       </Sec>
 
-      <Sec s={S.example} lede="Alice puts about $1,000 of savings to work, pays Bob $250 out of it a month later, and leaves the rest. Here is that month as the chain saw it, and as they did.">
+      <Sec s={S.example} lede="Alice puts about $1,000 to work, pays Bob $250 out of it a month later, and leaves the rest. Here is that month as the chain saw it, and as they did.">
         <p>
           We ran it on a copy of Base on 29 December 2026, using the Gloam vault that is live there, its live proof checkers, and a live lending vault that takes USDC. The clock on the copy was moved forward 30 days. The interest is what that lending vault would have paid at that day&#39;s rate. It is a test result, not a promise of one.
         </p>
@@ -103,14 +103,14 @@ export function PaperBody() {
           head={["Step", "On the chain", "Known only to them"]}
           widths={["22%", "42%", "36%"]}
           rows={[
-            ["Alice adds savings", "Her address, $999.90, which lending vault, how many shares", "She holds a private note for those shares"],
+            ["Alice puts money into yields", "Her address, $999.90, which lending vault, how many shares", "She holds a private note for those shares"],
             ["30 days pass", "Nothing", "The note is worth $1,003.57"],
-            ["She pays Bob from savings", "That one private payment was made", "Alice paid Bob $250. He now holds shares and earns too"],
+            ["She pays Bob from yields", "That one private payment was made", "Alice paid Bob $250. He now holds shares and earns too"],
             ["Bob cashes out", "An address received $248.75, after the vault's 0.5% fee", "It was Bob's, and Alice had paid him"],
           ]}
         />
         <p>
-          Alice did not leave savings to pay Bob. She gave him some of her shares, privately, and he turned them into dollars when he wanted to. Section 7 says exactly how far an observer can narrow down who was behind the last step. If Alice were the only person ever to use that lending vault through Gloam, the answer would be: all the way.
+          Alice did not stop earning to pay Bob. She gave him some of her shares, privately, and he turned them into dollars when he wanted to. Section 7 says exactly how far an observer can narrow down who was behind the last step. If Alice were the only person ever to use that lending vault through Gloam, the answer would be: all the way.
         </p>
       </Sec>
 
@@ -175,7 +175,7 @@ export function PaperBody() {
           It holds for an empty pool. <b>Add</b>: the contract measures what arrived and refuses anything other than <V>v</V>, so both sides rise by <V>v</V>. <b>Pay</b>: the circuit checks that <V>v</V> = <V sub="1">v</V> + <V sub="2">v</V> in the field. All three are below 2<sup>128</sup>, so the sum is below <V>p</V>, nothing wraps around, and the equation holds between whole numbers. The asset is the same on both sides, so neither side of the claim changes. <b>Cash out</b>: the nullifier joins <V>N</V>, the note leaves the sum, and <V sub="a">D</V> falls by <V>v</V>. Because <V>H</V> is collision resistant, a commitment opens to one note and a note has one nullifier, so no note is counted or spent twice.
         </Proof>
         <p>
-          Two consequences matter later. The claim holds separately for each asset, so trouble in one never touches another. And it says nothing about what the asset <em>is</em>. A dollar works. So does a share of a savings vault, as long as its balance stays still (section 9).
+          Two consequences matter later. The claim holds separately for each asset, so trouble in one never touches another. And it says nothing about what the asset <em>is</em>. A dollar works. So does a share of a yield vault, as long as its balance stays still (section 9).
         </p>
         <p>
           Nobody can take note-backed money by another door. The vault has no function that lets its owner or anyone else withdraw it. An owner can change limits and the fee, and raising either waits three days in public.
@@ -243,7 +243,7 @@ export function PaperBody() {
           <p>A position is an account if its value depends on its own terms or history, and someone other than its owner must be able to read it, and sometimes to close it.</p>
         </Formal>
         <p>
-          A savings market never needs to find the holder of a share. It needs the total. A loan is different: if nobody can see that it has gone bad, nobody can close it, and the lenders carry the loss. Hiding the loan would break the market it depends on.
+          A yield market never needs to find the holder of a share. It needs the total. A loan is different: if nobody can see that it has gone bad, nobody can close it, and the lenders carry the loss. Hiding the loan would break the market it depends on.
         </p>
         <Fig n={3} caption="Ribbed glass is what only the owner sees. A share goes behind it whole. An account stays outside, and only its owner's name goes behind.">
           <ShareAccount />
@@ -255,7 +255,7 @@ export function PaperBody() {
           rows={[
             ["Stablecoin", "Share", "The pool's total", "Holder, amount", <Stand key="s" on>Live</Stand>],
             ["Stock token", "Share", "The pool's total, the price", "Holder, amount", <Stand key="s" on>Live on Robinhood Chain</Stand>],
-            ["Savings in a lending vault", "Share", "The pool's total, the rate", "Holder, amount", <Stand key="s">Tested</Stand>],
+            ["Yields from a lending vault", "Share", "The pool's total, the rate", "Holder, amount", <Stand key="s">Tested</Stand>],
             ["Staked coin with a fixed balance", "Share", "The pool's total, the rate", "Holder, amount", <Stand key="s">Designed</Stand>],
             ["Token whose balance moves by itself", "Neither, until wrapped", "", "", <Stand key="s">Not listed</Stand>],
             ["Loan", "Account", "Collateral, debt, health", "Whose it is", <Stand key="s">Outline</Stand>],
@@ -313,7 +313,7 @@ export function PaperBody() {
           The proof for a new note must name the exact number of shares, but the price moves until the moment the transaction lands. So the number is chosen first. The contract asks the lending vault what that many shares cost right now, takes at most the limit the owner set, buys exactly that many, and adds them to the pool. If anything differs from the proof, all of it is undone.
         </p>
         <h3>Out</h3>
-        <Fig n={4} caption="Cashing out of savings. The proof names a one-use address that can only pay the chosen recipient.">
+        <Fig n={4} caption="Cashing out of yields. The proof names a one-use address that can only pay the chosen recipient.">
           <OneStep />
         </Fig>
         <p>
@@ -377,20 +377,20 @@ export function PaperBody() {
           <li>The internet address the orders came from.</li>
         </ul>
         <p>
-          Trading also adds what savings do not have: losses that arrive in minutes, a venue that can halt, and rules that differ from country to country. It comes last for those reasons, and it may not come everywhere.
+          Trading also adds what yields do not have: losses that arrive in minutes, a venue that can halt, and rules that differ from country to country. It comes last for those reasons, and it may not come everywhere.
         </p>
       </Sec>
 
       <Sec s={S.one} lede="The aim is not five products. It is one private balance whose money can be doing different things.">
         <p>
-          Dollars, savings and staked coins are all notes in the same pool, so moving between them is a move you make, not an account you open. Once savings open, that means:
+          Dollars, yields and staked coins are all notes in the same pool, so moving between them is a move you make, not an account you open. Once yields open, that means:
         </p>
         <ul>
           <li>
-            <b>Payroll that earns.</b> A company&#39;s payroll money can sit in savings until payday and be paid out from there. The chain shows that payments were made, not who got them or how much.
+            <b>Payroll that earns.</b> A company&#39;s payroll money can sit in yields until payday and be paid out from there. The chain shows that payments were made, not who got them or how much.
           </li>
           <li>
-            <b>Paying from savings.</b> Bob, in section 2, was paid in shares, which go on earning until he wants dollars.
+            <b>Paying from yields.</b> Bob, in section 2, was paid in shares, which go on earning until he wants dollars.
           </li>
           <li>
             <b>Proof when it is needed.</b> A lender, an auditor or a landlord can be shown one fact about the balance, and not the balance.
@@ -438,7 +438,7 @@ export function PaperBody() {
             ["Propositions 1 and 2", "Proofs above. 171,232 histories of small pools checked, no exception"],
             ["Proposition 3, the unit", "Proof above. 768 price paths checked"],
             ["Proposition 4", "Proof above. 335,923 orders of calls checked. On the copy of Base, a redirected copy and a second cash out were refused, and a half-forced one was finished by the owner's call"],
-            ["Savings, end to end", "One full run on a copy of Base, 29 December 2026. That contract is a prototype and is not published yet"],
+            ["Yields, end to end", "One full run on a copy of Base, 29 December 2026. That contract is a prototype and is not published yet"],
             ["Soundness of the proof system", "Our own calculation from published theorems. Not checked by anyone outside"],
             ["Borrowing and trading", "Nothing yet"],
           ]}
@@ -464,7 +464,7 @@ cat ../packages/pq-prover/DESIGN.md     # section 6, worked in full`}</code>
             <span>Live. They bring people in, and everything else depends on people being there.</span>
           </li>
           <li>
-            <b>Savings</b>
+            <b>Yields</b>
             <span>One lending vault on one network, with a cap, after an outside review. We propose USDC on Base.</span>
           </li>
           <li>
@@ -485,9 +485,9 @@ cat ../packages/pq-prover/DESIGN.md     # section 6, worked in full`}</code>
         <p>Whether Gloam takes a part of the interest, and how much. Whether money earns by itself or only when asked. Which network and which market come after the first.</p>
         <h3>Not claimed</h3>
         <p>
-          We do not claim that a position is invisible, that a rate will last, that funds are insured, or that these ideas began with us. Nothing here is an offer, or advice about what to do with your money. Rules on savings and trading products differ between countries, and we will not open one where we may not.
+          We do not claim that a position is invisible, that a rate will last, that funds are insured, or that these ideas began with us. Nothing here is an offer, or advice about what to do with your money. Rules on yield and trading products differ between countries, and we will not open one where we may not.
         </p>
-        <p className="pp-pull">Settlement stays public. Salaries, savings and strategies need not.</p>
+        <p className="pp-pull">Settlement stays public. Salaries, yields and strategies need not.</p>
       </Sec>
 
       <Sec s={S.refs} lede="Holding a share privately is not a new idea, and we make no claim to be ahead of anyone.">
