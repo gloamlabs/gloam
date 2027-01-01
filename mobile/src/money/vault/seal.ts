@@ -59,6 +59,8 @@ export type PhoneNote = BackupNote & {
     cross?: CrossingRecord;
     /** The buy on another network it was the start of (money/farBuy). */
     trip?: string;
+    /** What a payday's gas came to, paid to Gloam (money/payrollGas). */
+    cost?: true;
   };
   /** On a deposit: the buy on another network it was a step of (money/farBuy). */
   trip?: string;

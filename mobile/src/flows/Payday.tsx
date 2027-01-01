@@ -42,10 +42,12 @@ export function chainShows(chainId: number, at: (x: Payee) => string | undefined
   const shows = (x: Payee) => !at(x) || first.includes(x.id!);
   return { who: (x: Payee) => (shows(x) ? account(x) : 'Not shown'), shown: shows, note: 'Accounts you pay for the first time. Never yours, never how much.' };
 }
+/** From a vault, once its gas is paid for: the one thing anyone can read. */
+export const COST_SHOWS = 'No names, no amounts, and nothing that says who paid. Only the network cost shows, as a payment to Gloam.';
 /** What a payday shows and costs, before the slide. */
 function about(place: ReturnType<typeof placeAt>, people: number, checked: Checked | null): string {
   if (place === 'solana') return 'Your Solana account and theirs show on chain. The coin and the amounts do not. Paying is free.';
-  if (!place) return people === 1 ? 'A private payment. Paying is free.' : 'One after another, each a private payment of its own. Paying is free.';
+  if (!place) return people === 1 ? 'A private payment.' : 'One after another, each a private payment of its own.';
   if (!checked?.fee) return 'Starknet never shows how much, or who paid.';
   const n = checked.first?.length ?? 0;
   const seen = n === 0 ? 'Nothing on chain shows who is paid at an address, or how much.' : `${n === 1 ? 'One of them is' : `${n} of them are`} paid here for the first time, which shows their account on chain, never how much.`;
@@ -108,6 +110,8 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
     };
   }, []);
   const again = people.filter((x) => recent.has(x.id));
+  // From a vault it is paid first, on top. Solana's is free, and Starknet's is Gloam's fee (about).
+  const cost = placeAt(from.chainId) ? null : !checked ? 'Checking' : checked.cost ? `${dollars(valueOf(checked.cost.wei, checked.cost.decimals))} on top` : 'Free';
   const pay = async () => {
     if (!checked || working) return;
     setProblem(null);
@@ -153,11 +157,13 @@ export function PaydayReview({ people, from, sealed, onBack, onClose }: { people
         team={people.map((x) => ({ id: x.id, name: x.name, job: recent.has(x.id) ? `${paidTo(x.to)}, paid ${onDay(recent.get(x.id)!)}` : paidTo(x.to), pay: Number(x.amount) }))}
         sealed={sealed}
         others={chainShows(from.chainId, (x) => people.find((o) => o.id === x.id)?.to.trim(), checked?.first)}
+        othersNote={checked?.cost ? COST_SHOWS : undefined}
         note={again.length ? `${again.length === 1 ? `${again[0].name} was` : `${again.length} of them were`} already paid this week.` : asks ? `Nothing is paid until ${them} approves it.` : about(placeAt(from.chainId), people.length, checked)}
       />
-      {day ? (
+      {cost || day ? (
         <View style={{ marginTop: 10 }}>
-          <Fact label="Payday" value={extra ? 'An extra one' : dayWords(day, today)} hint={extra ? `Counts it as ${dayWords(day, today)}` : 'Leaves that payday still to pay'} onPress={() => setExtra((v) => !v)} />
+          {cost ? <Fact label="Network cost" value={cost} /> : null}
+          {day ? <Fact label="Payday" value={extra ? 'An extra one' : dayWords(day, today)} hint={extra ? `Counts it as ${dayWords(day, today)}` : 'Leaves that payday still to pay'} onPress={() => setExtra((v) => !v)} /> : null}
         </View>
       ) : null}
     </Tray>
@@ -304,7 +310,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
     if (r.state === 'paid') return r.to ? 'Paid' : (LINK[links.get(r.id)?.state ?? 'unknown'] ?? 'Link ready');
     if (r.unsure) return 'May have been paid. Ask them.';
     if (r.state === 'left') return r.doneWei ? `${dollars(valueOf(r.doneWei, p.decimals))} paid, then left out` : 'Not paid';
-    if (running && api.now && (api.now.rows ?? [api.now.row]).includes(r.id)) return STAGE[api.now.stage];
+    if (running && api.now && api.now.stage !== 'cost' && (api.now.rows ?? [api.now.row]).includes(r.id)) return STAGE[api.now.stage];
     return r.state === 'paying' && !running ? 'Started, not finished' : 'Waiting';
   };
   const right = (x: Payee) => {
@@ -343,7 +349,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
       <FlatPage
         stepKey="pay-leave"
         title={one ? `Leave ${asking.name} out?` : 'End this payday?'}
-        sub={one ? 'They won’t be paid this time. You can pay them on their own whenever you like.' : `${howMany(left)} won’t be paid. Whoever was paid stays paid.`}
+        sub={one ? 'They won’t be paid this time. You can pay them on their own whenever you like.' : `${howMany(left)} won’t be paid. Whoever was paid stays paid.${p.gas?.status === 'paid' ? ' The network cost is already paid and doesn’t come back.' : ''}`}
         onClose={() => setAsking(null)}
         footer={
           <View style={{ gap: 8 }}>
@@ -362,12 +368,15 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
   const held = live && !running && !over ? api.approval : null;
   const started = p.rows.some((r) => r.state === 'paying');
   const together = running ? (api.now?.rows?.length ?? 1) : 1;
+  const costNow = running && api.now?.stage === 'cost';
   const title = held && !paid
     ? held.k === 'approved'
       ? `Approved by ${held.by}, ${howMany(counted.length)}`
       : held.k === 'waiting'
         ? `Waiting for ${api.approvers.now.length === 1 ? approverLabel(api.approvers.now[0]) : 'an approver'}, ${howMany(counted.length)}`
         : `Not approved yet, ${howMany(counted.length)}`
+    : costNow
+    ? 'Paying the network cost first'
     : running
     ? together > 1
       ? `Paying ${together === counted.length ? `all ${together}` : `${together} of ${counted.length}`} at once`
@@ -409,6 +418,7 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
         team={shown}
         sealed={sealed}
         others={chainShows(p.chainId, (x) => rowOf(x).tag || rowOf(x).to || rowOf(x).linkTo)}
+        othersNote={p.gas ? COST_SHOWS : undefined}
         sub={status}
         right={right}
         under={
@@ -425,9 +435,15 @@ export function PaydayPage({ payday: p, sealed, onDone, onClose }: { payday: Pay
           <Fact label="One payment had started" value="Check it" onPress={api.carryOn} />
         </View>
       ) : null}
+      {!over && p.gas ? (
+        <View style={{ marginTop: 10 }}>
+          <Fact label="Network cost" value={`${dollars(valueOf(p.gas.amount, p.decimals))}${p.gas.status === 'paid' ? ', paid' : costNow ? ', paying now' : ' on top'}`} />
+        </View>
+      ) : null}
       {over ? (
         <View style={{ marginTop: 10 }}>
           <Fact label="From" value={`${p.symbol} on ${payNetwork(p.chainId) ?? 'another network'}`} />
+          {p.gas?.status === 'paid' ? <Fact label="Network cost" value={dollars(valueOf(p.gas.amount, p.decimals))} /> : null}
           {p.fees ? <Fact label="Gloam’s fee" value={dollars(valueOf(p.fees, p.decimals))} /> : null}
           {live && api.calendar ? <Fact label="Next payday" value={dayWords(paydayState(api.calendar, api.today).payday, api.today)} /> : null}
           {p.rows.some((r) => wentOut(r) > 0n) ? <Fact label="For your books" value="Get the file" onPress={() => setBooks(true)} /> : null}

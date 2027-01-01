@@ -77,6 +77,7 @@ export function PayList({
   under,
   sealed,
   others,
+  othersNote,
   onPress,
   can,
   hint,
@@ -99,6 +100,8 @@ export function PayList({
   sealed?: boolean;
   /** Where others see who is paid, and only the amounts are hidden (Solana, Starknet): what they see of each, whose account shows when not everyone's does, whether that is only the most there can be, and the line under it. */
   others?: { who: (x: Payee) => string; shown?: (x: Payee) => boolean; upTo?: boolean; note: string };
+  /** Under the glass, where something of it shows after all. */
+  othersNote?: string;
   onPress?: (x: Payee) => void;
   /** Who can be pressed, when not everyone can. */
   can?: (x: Payee) => boolean;
@@ -185,7 +188,7 @@ export function PayList({
       ) : null}
       {mine && !note ? null : (
         <T size={13} tone="soft" style={{ marginTop: 14 }}>
-          {mine ? note : (others?.note ?? 'No names, no amounts, and nothing that says who paid.')}
+          {mine ? note : (others?.note ?? othersNote ?? 'No names, no amounts, and nothing that says who paid.')}
         </T>
       )}
     </View>

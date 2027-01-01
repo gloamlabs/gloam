@@ -218,7 +218,7 @@ const UNCONFIRMED_MS = 60 * 60_000;
  * hasn't shown yet says so, and one that never went isn't listed for long.
  */
 export function sentMoves(
-  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string; cross?: CrossingRecord; trip?: string }; sweepPending?: boolean; sendFailed?: boolean })[],
+  notes: (BackupNote & { sent?: { kind: 'out' | 'cashout'; to: string; entered?: true; land?: string; cross?: CrossingRecord; trip?: string; cost?: true }; sweepPending?: boolean; sendFailed?: boolean })[],
   prices: Record<string, number>,
   now = Date.now(),
 ): Move[] {
@@ -241,7 +241,7 @@ export function sentMoves(
     out.push({
       id: n.id,
       kind: cash ? 'cashout' : 'out',
-      who: cash ? `To ${n.sent.trip ? (n.sent.land === 'Solana' ? 'your account' : 'your Gloam wallet') : shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
+      who: n.sent.cost ? 'To Gloam, for a payday' : cash ? `To ${n.sent.trip ? (n.sent.land === 'Solana' ? 'your account' : 'your Gloam wallet') : shortAddress(n.sent.to)}${n.sent.land ? ` on ${n.sent.land}` : ''}` : n.sent.to.startsWith('@') ? n.sent.to : shortAddress(n.sent.to),
       at: n.createdAt,
       usd: value.usd,
       coin: coinFamily(value.symbol) ?? 'USDC',

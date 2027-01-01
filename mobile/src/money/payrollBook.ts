@@ -11,6 +11,7 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { Buffer } from 'buffer';
 
 import { withPaid, type PaydayCalendar } from './paydayCalendar';
+import type { RunGas } from './payrollGas';
 import { changePolicy, type ApprovalPolicy, type Approver, type RunApproval } from './payrollApproval';
 import type { KeyStore } from './vault/keyStore';
 import type { BlobStore } from './vault/notes';
@@ -92,6 +93,8 @@ export type Payroll = {
   covers?: string;
   /** Sent to a second person to approve: the salt of that request, and their answer once it is back. */
   approval?: { title: string; salt: `0x${string}`; askedAt: number; reply?: RunApproval };
+  /** From a vault: what its gas comes to, paid to Gloam before anyone is paid (./payrollGas). None on one that began before paydays paid it. */
+  gas?: RunGas;
   /** Paid from a private account on its own chain (./payrollChain), not from a vault. */
   account?: { chain: 'solana' | 'starknet'; id: string; address: string };
   batch?: PayrollBatch;
@@ -142,8 +145,10 @@ export class PayrollGone extends Error {
 
 /** What of it another phone gets too (./accountBook): never a payday that isn't over. */
 export type PayrollKept = { team?: Team; policy?: ApprovalPolicy; books?: string; calendar?: PaydayCalendar; paydays?: Payroll[] };
+/** What a copy keeps of its gas: how much was paid, never the keys and receipts that went with it. */
+const slimGas = (g: RunGas | undefined): RunGas | undefined => (g?.status === 'paid' ? { amount: g.amount, status: 'paid' } : undefined);
 /** A finished payday as a copy keeps it: who, how much and when, not the address each was sent to. */
-export const slim = (p: Payroll): Payroll => ({ ...p, why: undefined, account: undefined, batch: undefined, fee: undefined, sentAt: undefined, rows: p.rows.map((r) => ({ ...r, tag: undefined, linkTo: undefined, linkOpen: undefined })) });
+export const slim = (p: Payroll): Payroll => ({ ...p, why: undefined, gas: slimGas(p.gas), account: undefined, batch: undefined, fee: undefined, sentAt: undefined, rows: p.rows.map((r) => ({ ...r, tag: undefined, linkTo: undefined, linkOpen: undefined })) });
 
 export type PayrollBook = {
   account: string;

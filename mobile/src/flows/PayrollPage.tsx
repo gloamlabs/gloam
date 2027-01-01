@@ -234,7 +234,7 @@ export function PayrollPage({ sealed, answer, onClose, onAdd }: { sealed?: boole
     );
   }
 
-  const short = covered && !covered.ok ? (covered.short > 0 ? `You are ${dollars(covered.short)} short on ${from?.network}.` : 'name' in covered ? `Your ${from?.symbol} is in too many small pieces to pay ${covered.name} in one go.` : 'why' in covered && typeof covered.why === 'string' ? covered.why : null) : null;
+  const short = covered && !covered.ok ? (covered.short > 0 ? `You are ${dollars(covered.short)} short on ${from?.network}${'withCost' in covered && covered.withCost ? ', with the network cost' : ''}.` : 'name' in covered ? `Your ${from?.symbol} is in too many small pieces to pay ${covered.name ?? 'the network cost'} in one go.` : 'why' in covered && typeof covered.why === 'string' ? covered.why : null) : null;
   const before = heads.filter((h) => finished(h.status) && h.people > 0).slice(0, 12);
   const needs = !from || (covered && !covered.ok && covered.short > 0);
   return (

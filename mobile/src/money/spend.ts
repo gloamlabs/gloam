@@ -280,7 +280,7 @@ export const poolOf = (net: MoneyNetwork): PoolRef => ({
 export function mustProveOnPhone(net: MoneyNetwork) {
   if (!provesOnPhone(net)) throw new OnTheWeb('This step is not in the app yet. Do it on gloam.trade.');
 }
-export const spendNoteOf = (n: PhoneNote): SpendNote => ({ secret: n.secret, commitment: n.commitment, amountWei: n.amountWei, asset: n.asset });
+export const spendNoteOf = (n: Pick<PhoneNote, 'secret' | 'commitment' | 'amountWei' | 'asset'>): SpendNote => ({ secret: n.secret, commitment: n.commitment, amountWei: n.amountWei, asset: n.asset });
 
 /** The engine calls a spend needs (src/money/engine.ts). */
 export type SpendEngine = {
@@ -818,7 +818,7 @@ export type CashOutPlan = {
 };
 
 /** The tokens a cash out must never be sent to on this network (the coins Gloam lists there). */
-const tokensOn = (net: MoneyNetwork) => [...net.stables, ...net.priced].map((t) => t.address).filter((a) => a !== '0x0000000000000000000000000000000000000000');
+export const tokensOn = (net: MoneyNetwork) => [...net.stables, ...net.priced].map((t) => t.address).filter((a) => a !== '0x0000000000000000000000000000000000000000');
 
 /** The SDK's words (constants.ts on main, cashOutTargetProblem). */
 export const CASH_OUT_TO_VAULT = 'That address is the vault itself. Cash out to a wallet you control.';

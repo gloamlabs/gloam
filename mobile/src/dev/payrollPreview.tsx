@@ -52,11 +52,11 @@ const THERE = at(['7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', '9WzDXwBbmkg8Z
 const STARK = at(['0x04718f5a0fc34cc1af16a1cdee98ffb20c31f5cd61d6ab07201858f4287c938d', '0x068f5c6a61780768455de69077e07e89787839bf8166decfbf92b645209c0fb8', '', '0x01176a1bd84444c89232ec27754698e5d2e7e1a7f1539f12027f28b23ec9f3d8']);
 const row = (x: PayrollPerson, state: PayrollRow['state']): PayrollRow => ({ id: x.id, person: x.id, name: x.name, to: x.to, amountWei: `${Math.round(Number(x.amount) * 1e6)}`, state, runId: '0'.repeat(32), ...(state === 'paid' ? { paidAt: Date.now() } : {}) });
 const payday = (people: PayrollPerson[], states: PayrollRow['state'][], status: Payroll['status'], at = Date.now(), why?: string): Payroll => ({
-  v: 1, id: '1'.repeat(32), createdAt: at, chainId: 8453, pool: '0x', asset: '0x', symbol: 'USDC', decimals: 6, rows: people.map((x, i) => row(x, states[i] ?? 'waiting')), order: people.map((x) => x.id), status, why,
+  v: 1, id: '1'.repeat(32), createdAt: at, chainId: 8453, pool: '0x', asset: '0x', symbol: 'USDC', decimals: 6, rows: people.map((x, i) => row(x, states[i] ?? 'waiting')), order: people.map((x) => x.id), status, why, gas: { amount: '950000', status: states.length ? 'paid' : 'due' },
 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const thereOver = (states: PayrollRow['state'][], status: Payroll['status'], stark = false): Payroll => ({ ...payday(stark ? STARK : THERE, states, status), chainId: stark ? STARKNET_ID : SOLANA_ID, pool: '', asset: 'usdc', ...(stark && status === 'done' ? { fees: '1000000' } : {}) });
+const thereOver = (states: PayrollRow['state'][], status: Payroll['status'], stark = false): Payroll => ({ ...payday(stark ? STARK : THERE, states, status), chainId: stark ? STARKNET_ID : SOLANA_ID, pool: '', asset: 'usdc', gas: undefined, ...(stark && status === 'done' ? { fees: '1000000' } : {}) });
 
 export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: () => void }) {
   const money = useMoney();
@@ -99,6 +99,12 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
     setStopping(false);
     setRunning(true);
     setCurrent(p);
+    if (p.gas?.status === 'due') {
+      setNow({ row: p.rows[0].id, stage: 'cost' });
+      await wait(1600);
+      p = { ...p, gas: { ...p.gas, status: 'paid' } };
+      setCurrent(p);
+    }
     for (const r of p.rows) {
       if (r.state === 'paid' || r.state === 'left') continue;
       if (stop.current) break;
@@ -128,14 +134,14 @@ export function PayrollPreview({ look, onClose }: { look: PayrollLook; onClose: 
       const why = misfit(people, placeAt(chainId));
       return why ? { ok: false, short: 0, why } : look === 'pay-short' ? { ok: false, short: 1240 } : { ok: true };
     },
-    check: async (people, chainId) => { await wait(900); return { tags: new Map(people.map((x) => [x.id, x.to])), ...(chainId === STARKNET_ID ? { first: ['b'], fee: { one: '250000', all: 1 } } : {}) }; },
+    check: async (people, chainId) => { await wait(900); return { tags: new Map(people.map((x) => [x.id, x.to])), ...(placeAt(chainId) ? {} : { cost: { wei: '950000', decimals: 6 } }), ...(chainId === STARKNET_ID ? { first: ['b'], fee: { one: '250000', all: 1 } } : {}) }; },
     start: async (people, _tags, chain, _symbol, covers) => {
       if (covers) setCalendar((c) => c && withPaid(c, covers));
       await wait(400);
       if (approvers.length) {
         setApproval({ k: 'waiting', since: Date.now() });
         setCurrent(payday(people, [], 'paused'));
-      } else void play({ ...payday(people, [], 'running'), chainId: chain });
+      } else void play({ ...payday(people, [], 'running'), chainId: chain, ...(placeAt(chain) ? { gas: undefined } : {}) });
       return '';
     },
     approvers: { now: approvers, next: approvers, changesAt: null },

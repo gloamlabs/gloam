@@ -13,6 +13,8 @@
  *    has not reached them
  *  - an @name is looked up when the payday is approved and again each time it
  *    starts. One that points somewhere else by then stops it
+ *  - its gas is paid first, once, and only at a price that was shown
+ *    (./payrollGas)
  *  - with approvers set, a second person's signature over this very payday is
  *    checked before each new payment is made (./payrollApproval)
  *
@@ -30,6 +32,7 @@ import { lookupName, nameFromPayInput, type NameRecord } from './names';
 import { endSavedPayment, newRunId, planPrivateSend, resumeSavedPayment, savePayrollPayment, sentId } from './multiSend';
 import { approversNow, checkRunApproval, newSalt, type ApprovalCheck, type ApprovalLine, type ApprovalPolicy, type ContractCheck, type RunShape } from './payrollApproval';
 import { unfinished, type PaymentRun, type PaymentRunStore } from './paymentRuns';
+import { payRunGas, withPass, type GasServer } from './payrollGas';
 import { finished, paydayTitle, type Payroll, type PayrollBook, type PayrollPerson, type PayrollRow } from './payrollBook';
 import { planMultiNotePayment } from './prover/multiNote.generated';
 import { SpendRefused, classifyRecipient, needsSecuring, planLink, planSend, resolvePayee, show, type SpendDeps, type SpendEngine } from './spend';
@@ -96,8 +99,8 @@ export type PayOrder =
   | { ok: true; order: string[] }
   /** Not enough in all, by `shortWei`. */
   | { ok: false; shortWei: bigint }
-  /** Enough in all, but in pieces too small for this person's payment. */
-  | { ok: false; shortWei: 0n; row: string };
+  /** Enough in all, but in pieces too small for this person's payment, or for the network cost (null). */
+  | { ok: false; shortWei: 0n; row: string | null };
 
 /** The balance on one network and coin that a private payment may be made from. */
 export const payrollNotes = (notes: PhoneNote[], net: MoneyNetwork, token: MoneyToken) =>
@@ -109,14 +112,22 @@ export const payrollNotes = (notes: PhoneNote[], net: MoneyNetwork, token: Money
  * Walks the payday through the balance before anything is paid: each payment
  * from the pieces it would use, its change kept for the next. In the order
  * given when that works, else links and the largest first, which leaves the
- * small ones to the change.
+ * small ones to the change. The network cost comes off first, from the smallest
+ * piece that covers it (./payrollGas).
  */
-export function payOrder(rows: { id: string; amountWei: bigint; link: boolean }[], notes: readonly Piece[], asset: string): PayOrder {
+export function payOrder(rows: { id: string; amountWei: bigint; link: boolean }[], notes: readonly Piece[], asset: string, cost = 0n): PayOrder {
   const have = notes.reduce((s, n) => s + BigInt(n.amountWei), 0n);
-  const need = rows.reduce((s, r) => s + r.amountWei, 0n);
+  const need = rows.reduce((s, r) => s + r.amountWei, cost);
   if (need > have) return { ok: false, shortWei: need - have };
+  let pieces: Piece[] = notes.map((n) => ({ id: n.id, asset: n.asset, amountWei: n.amountWei }));
+  if (cost > 0n) {
+    const from = pieces.filter((n) => BigInt(n.amountWei) >= cost).sort((a, b) => (BigInt(a.amountWei) < BigInt(b.amountWei) ? -1 : 1))[0];
+    if (!from) return { ok: false, shortWei: 0n, row: null };
+    const rest = BigInt(from.amountWei) - cost;
+    pieces = [...pieces.filter((n) => n !== from), ...(rest > 0n ? [{ id: 'after-cost', asset, amountWei: rest.toString() }] : [])];
+  }
   const stuckAt = (list: typeof rows): string | null => {
-    let held: Piece[] = notes.map((n) => ({ id: n.id, asset: n.asset, amountWei: n.amountWei }));
+    let held: Piece[] = [...pieces];
     for (const [i, r] of list.entries()) {
       const plan = planMultiNotePayment(held, { asset, amount: r.amountWei, maxParts: r.link || !MULTI_SEND ? 1 : undefined });
       if (plan.kind !== 'single' && plan.kind !== 'multi') return r.id;
@@ -151,7 +162,7 @@ export async function resolvePeople(people: PayrollPerson[], read: ReadName = lo
 }
 
 /** A payday as approved: everyone in it, what they get and where. Nothing is made or sent. */
-export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, string>; net: MoneyNetwork; token: MoneyToken; notes: PhoneNote[]; now?: number; /** The day of the calendar it is for. */ covers?: string }): Payroll {
+export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, string>; net: MoneyNetwork; token: MoneyToken; notes: PhoneNote[]; now?: number; /** The day of the calendar it is for. */ covers?: string; /** What its gas comes to, as it was shown. */ cost?: string | null }): Payroll {
   if (!p.people.length) throw new SpendRefused('Add someone to pay first.');
   if (p.people.length > PAYROLL_MAX) throw new SpendRefused(`A payday takes up to ${PAYROLL_MAX} people.`);
   const rows = p.people.map((x): PayrollRow => {
@@ -163,14 +174,17 @@ export function draftPayroll(p: { people: PayrollPerson[]; tags: Map<string, str
     if (to && !tag) throw new SpendRefused(`${x.name}: their Gloam address was not checked. Try again.`);
     return { id: hex(8), person: x.id, name: x.name.trim(), to, ...(tag ? { tag } : {}), amountWei: wei.toString(), ...(x.note?.trim() ? { note: x.note.trim() } : {}), state: 'waiting', runId: newRunId() };
   });
-  const plan = payOrder(rows.map((r) => ({ id: r.id, amountWei: BigInt(r.amountWei), link: !r.tag })), payrollNotes(p.notes, p.net, p.token), p.token.address);
-  if (!plan.ok) {
-    if ('row' in plan) throw new SpendRefused(tooManyPieces(rows.find((r) => r.id === plan.row)!.name, p.token.symbol));
-    throw new SpendRefused(`You are ${show(plan.shortWei, p.token)} short on ${p.net.name}.`);
-  }
-  return { v: 1, id: hex(16), createdAt: p.now ?? Date.now(), chainId: p.net.chainId, pool: p.net.pool, asset: p.token.address, symbol: p.token.symbol, decimals: p.token.decimals, rows, order: plan.order, status: 'paused', ...(p.covers ? { covers: p.covers } : {}) };
+  const cost = BigInt(p.cost ?? '0');
+  const plan = payOrder(rows.map((r) => ({ id: r.id, amountWei: BigInt(r.amountWei), link: !r.tag })), payrollNotes(p.notes, p.net, p.token), p.token.address, cost);
+  if (!plan.ok) throw new SpendRefused(notCovered(plan, rows, p.net, p.token, cost));
+  return { v: 1, id: hex(16), createdAt: p.now ?? Date.now(), chainId: p.net.chainId, pool: p.net.pool, asset: p.token.address, symbol: p.token.symbol, decimals: p.token.decimals, rows, order: plan.order, status: 'paused', ...(cost > 0n ? { gas: { amount: cost.toString(), status: 'due' as const } } : {}), ...(p.covers ? { covers: p.covers } : {}) };
 }
-export const tooManyPieces = (name: string, symbol: string) => `Your ${symbol} is in too many small pieces to pay ${name} in one go. Send yourself a larger amount first, or lower theirs.`;
+/** Why the balance doesn't pay these people and the network cost. */
+function notCovered(plan: Extract<PayOrder, { ok: false }>, rows: readonly { id: string; name: string }[], net: MoneyNetwork, token: MoneyToken, cost: bigint): string {
+  if (!('row' in plan)) return `You are ${show(plan.shortWei, token)} short on ${net.name}${cost > 0n ? ', with the network cost' : ''}.`;
+  return tooManyPieces(plan.row === null ? null : rows.find((r) => r.id === plan.row)!.name, token.symbol);
+}
+export const tooManyPieces = (name: string | null, symbol: string) => `Your ${symbol} is in too many small pieces to pay ${name ?? 'the network cost'} in one go. Send yourself a larger amount first${name ? ', or lower theirs' : ''}.`;
 
 // ---------------------------------------------------------------- a second person
 
@@ -216,7 +230,7 @@ export async function approvalOf(p: Payroll, payer: string, policy: ApprovalPoli
 
 // ---------------------------------------------------------------- paying
 
-export type PayrollStage = 'names' | 'proof' | 'sending' | 'checking';
+export type PayrollStage = 'names' | 'cost' | 'proof' | 'sending' | 'checking';
 export type PayrollDeps = {
   owner: Address;
   book: PayrollBook;
@@ -229,6 +243,8 @@ export type PayrollDeps = {
   spend: (runId: string) => SpendDeps;
   /** One payment action at a time on this account. Waits for its turn. */
   lock: <T>(job: () => Promise<T>) => Promise<T>;
+  /** gloam.trade's price for the payday's gas, and its receipt (./payrollGas). Without it none is paid. */
+  gas?: GasServer;
   /** Asked before each person. */
   shouldStop?: () => boolean;
   onChange?: (p: Payroll, now: { row: string; stage: PayrollStage } | null) => void;
@@ -294,6 +310,11 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
   const rowOf = (rowId: string) => p.rows.find((r) => r.id === rowId)!;
   const mark = (rowId: string, patch: Partial<PayrollRow>) => save({ ...p, rows: p.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)) });
   const entry = async (runId: string) => (await d.runs.list()).find((r) => r.id === runId);
+  /** What a payment needs, with the receipt for the gas that was paid. */
+  const spendFor = (runId: string): SpendDeps => {
+    const s = d.spend(runId);
+    return { ...s, relay: withPass(s.relay, p.gas?.pass) };
+  };
   const settle = async (runId: string) => {
     const run = await entry(runId);
     if (run && !run.cancelled && !run.settled && !unfinished(run)) await d.runs.change(run.id, run.revision, { kind: 'settled' });
@@ -321,6 +342,43 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
     if (got && !got.ok) throw new Pause(got.message);
   }
 
+  /** The payday's gas, before its first payment (./payrollGas). One that was already paying people goes on as it began. */
+  async function payCost() {
+    if (!d.gas) return;
+    const { net, token } = homeOf(p);
+    const made = new Set((await d.runs.list()).filter((r) => !r.cancelled).map((r) => r.id));
+    const left = p.order.map(rowOf).filter((r) => (r.state === 'waiting' || r.state === 'paying') && !made.has(r.runId));
+    if (p.gas?.status !== 'paid') {
+      if (!left.length || (!p.gas && p.rows.some((r) => r.state === 'paid' || r.doneWei || made.has(r.runId)))) return;
+      if (d.shouldStop?.()) throw new Pause('');
+      await checkApproval();
+      stage(left[0].id, 'cost');
+    }
+    await d.lock(() =>
+      payRunGas({
+        owner: d.owner,
+        net,
+        token,
+        gas: p.gas,
+        save: (gas) => save({ ...p, gas }),
+        people: left.length,
+        notes: async () => payrollNotes(await d.notes(), net, token),
+        short: (notes, cost) => {
+          const plan = payOrder(left.map((r) => ({ id: r.id, amountWei: leftToPay(r), link: !r.tag })), notes, token.address, cost);
+          return plan.ok ? null : notCovered(plan, left, net, token, cost);
+        },
+        spend: d.spend(p.id),
+        engine: d.engine,
+        server: d.gas!,
+        same,
+        spent: d.spent,
+        client: d.client,
+        now: d.now,
+        sleep,
+      }),
+    );
+  }
+
   /** Makes this person's payment and writes it in the journal. Nothing is sent. */
   async function prepare(r: PayrollRow) {
     const { net, token } = homeOf(p);
@@ -337,7 +395,7 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
    * something else. What did land stays theirs, and the rest gets a new entry.
    */
   async function letGo(rowId: string, run: PaymentRun) {
-    const deps = d.spend(run.id);
+    const deps = spendFor(run.id);
     if (!run.stopped) await d.lock(() => endSavedPayment(d.runs, run.id, 'stop', deps.store));
     const got = landedWei(run);
     if (got > 0n) await d.lock(() => resumeSavedPayment(d.runs, run.id, deps, d.currentAccount));
@@ -372,7 +430,7 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
           await d.lock(() => prepare(r));
         }
         stage(rowId, looks > 0 ? 'checking' : 'sending');
-        await d.lock(() => resumeSavedPayment(d.runs, r.runId, d.spend(r.runId), d.currentAccount));
+        await d.lock(() => resumeSavedPayment(d.runs, r.runId, spendFor(r.runId), d.currentAccount));
         await mark(rowId, { state: 'paid', paidAt: Date.now() });
         await settle(r.runId);
         return;
@@ -406,7 +464,7 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
       // Only entries the payday has already accounted for.
       if (!row || (row.runId === run.id && row.state !== 'paid')) continue;
       try {
-        if (unfinished(run)) await d.lock(() => resumeSavedPayment(d.runs, run.id, d.spend(run.id), d.currentAccount));
+        if (unfinished(run)) await d.lock(() => resumeSavedPayment(d.runs, run.id, spendFor(run.id), d.currentAccount));
         await settle(run.id);
       } catch {
         /* Paid either way. Tried again the next time this payday is opened. */
@@ -424,6 +482,7 @@ export async function runPayroll(id: string, d: PayrollDeps): Promise<Payroll> {
       try {
         homeOf(p);
         await checkNames();
+        await payCost();
         for (const rowId of p.order) {
           const s = rowOf(rowId).state;
           if (s === 'paid' || s === 'left') continue;

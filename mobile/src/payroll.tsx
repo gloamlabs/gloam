@@ -21,13 +21,14 @@ import { approvalOf, askApproval, draftPayroll, leaveOut, payOrder, payrollNotes
 import { approverKey, approverLabel, approversNext, approversNow, approverWallet, MAX_APPROVERS, parseApproverInput, readReply, requestLink, runSummary, type ApprovalPolicy, type Approver, type ContractCheck } from '@/money/payrollApproval';
 import { finished, NO_TEAM, PayrollGone, type Payroll, type PayrollHead, type PayrollPerson, type PayrollRow, type Team } from '@/money/payrollBook';
 import { dollarsAt, draftChainPayroll, landedMoves, linkKept, misfit, type ChainNow, type ChainPayrollDeps } from '@/money/payrollChain';
+import { COST_UNREAD, gasServer, tooManyForRelay, type GasQuote } from '@/money/payrollGas';
 import { checkSolanaPeople, leaveOutSolana, NO_APPROVAL, runSolanaPayroll, type SolanaPayrollDeps } from '@/money/payrollSolana';
 import { checkStarknetPeople, leaveOutStarknet, NO_APPROVAL_STARKNET, runStarknetPayroll, starknetFees, type StarknetPayrollDeps } from '@/money/payrollStarknet';
 import { sentLinkState, type SentLinkState } from '@/money/spend';
 import { remindPaydays } from '@/notify';
 
 /** Whether the balance covers everyone: null while there is nothing to ask. */
-export type Cover = { ok: true } | { ok: false; short: number } | { ok: false; short: 0; name: string } | { ok: false; short: 0; /** What is in the way, in words. */ why: string };
+export type Cover = { ok: true } | { ok: false; short: number; /** The network cost is in it. */ withCost?: boolean } | { ok: false; short: 0; /** Null: the network cost itself. */ name: string | null } | { ok: false; short: 0; /** What is in the way, in words. */ why: string };
 /** Dollars outside the vaults that a team can be paid from. */
 export type Pot = { chainId: number; symbol: string; network: string; usd: number };
 /** Where each person is paid, by their id, as it was checked. */
@@ -37,6 +38,8 @@ export type Checked = {
   first?: readonly string[];
   /** Starknet: Gloam's fee for one payment, in base units, and in dollars about what they come to. */
   fee?: { one: string; all: number };
+  /** From a vault: what its gas comes to, paid first. Null when it pays none. */
+  cost?: { wei: string; decimals: number } | null;
 };
 
 /** Where the unfinished payday stands with the person who approves it. */
@@ -126,6 +129,17 @@ const contractCheck: ContractCheck = async ({ typed, text, signature, signer, ch
   const c = clientFor(net);
   return (await c.verifyTypedData({ address: signer, ...typed, signature }).catch(() => false)) || c.verifyMessage({ address: signer, message: text, signature }).catch(() => false);
 };
+/** The network cost of so many payments, asked again once it is half a minute old: the team page and the last look read the same one. */
+const asked = new Map<string, { at: number; quote: Promise<GasQuote> }>();
+function costOf(chainId: number, asset: string, people: number): Promise<GasQuote> {
+  const key = `${chainId}:${asset}:${people}`;
+  const had = asked.get(key);
+  if (had && Date.now() - had.at < 30_000) return had.quote;
+  const quote = gasServer.quote({ chainId, asset, people });
+  asked.set(key, { at: Date.now(), quote });
+  quote.catch(() => asked.delete(key));
+  return quote;
+}
 const say = (e: unknown) => (e instanceof Error && e.message ? e.message : 'Something went wrong.');
 const NO_POTS: readonly Pot[] = [];
 const PLACES: readonly Place[] = ['solana', 'starknet'];
@@ -245,7 +259,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
               const more = { ...watched, currentAccount: at.deps.currentAccount };
               return from.chain === 'starknet' ? runStarknetPayroll(id, { ...on.starknet, ...more }) : runSolanaPayroll(id, { ...on.solana, ...more });
             })
-          : await runPayroll(id, { ...at.deps, ...watched, contractCheck, runs: at.runs, notes: () => at.notes() });
+          : await runPayroll(id, { ...at.deps, ...watched, contractCheck, gas: gasServer, runs: at.runs, notes: () => at.notes() });
         patch(at.account, (k) => ({ ...k, current: out }));
       } catch (e) {
         const why = say(e);
@@ -403,13 +417,27 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         if (wrong) return no(wrong);
         const { net, token } = port.find(chainId, symbol);
         const rows = people.map((x) => ({ id: x.id, amountWei: weiOf(x.amount, token.decimals) ?? 0n, link: !x.to.trim() })).filter((r) => r.amountWei > 0n);
-        const got: PayOrder = payOrder(rows, payrollNotes(await port.notes(), net, token), token.address);
+        // Not read just now: the last look reads it again, and nothing starts without it.
+        const quote = await costOf(chainId, token.address, people.length).catch(() => null);
+        if (quote && quote.most !== null && people.length > quote.most) return no(tooManyForRelay(quote.most, net.name));
+        const cost = BigInt(quote?.amount ?? '0');
+        const got: PayOrder = payOrder(rows, payrollNotes(await port.notes(), net, token), token.address, cost);
         if (got.ok) return { ok: true };
-        return 'row' in got ? { ok: false, short: 0, name: people.find((x) => x.id === got.row)?.name ?? 'someone' } : { ok: false, short: Number(got.shortWei) / 10 ** token.decimals };
+        return 'row' in got ? { ok: false, short: 0, name: got.row === null ? null : (people.find((x) => x.id === got.row)?.name ?? 'someone') } : { ok: false, short: Number(got.shortWei) / 10 ** token.decimals, withCost: cost > 0n };
       },
       check: async (people, chainId, symbol) => {
         const place = placeAt(chainId);
-        if (!place) return { tags: await resolvePeople(people) };
+        if (!place) {
+          const { net, token } = port.find(chainId, symbol);
+          const [tags, quote] = await Promise.all([
+            resolvePeople(people),
+            costOf(chainId, token.address, people.length).catch(() => {
+              throw new Error(COST_UNREAD);
+            }),
+          ]);
+          if (quote.most !== null && people.length > quote.most) throw new Error(tooManyForRelay(quote.most, net.name));
+          return { tags, cost: quote.amount === null ? null : { wei: quote.amount, decimals: token.decimals } };
+        }
         const from = payer(place, symbol);
         if (!from) throw new Error(`${opening(place)} Try again in a moment.`);
         const act = <T,>(job: () => Promise<T>) => there.current.act(from.id, job, false);
@@ -420,7 +448,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
         const all = starknetFees({ ready: tags.size - first.length, first: first.length, links: people.length - tags.size }, one);
         return { tags, first, fee: { one: one.toString(), all: Number(all) / 10 ** decimals } };
       },
-      start: async (people, { tags, first, fee }, chainId, symbol, covers) => {
+      start: async (people, { tags, first, fee, cost }, chainId, symbol, covers) => {
         if (going.current) throw new Error('A payday is already running.');
         const last = await port.book.current();
         if (last && !finished(last.status)) throw new Error('The last payday isn’t finished. Carry on with it, or end it first.');
@@ -438,7 +466,7 @@ export function PayrollProvider({ children }: { children: ReactNode }) {
           return p.id;
         }
         const { net, token } = port.find(chainId, symbol);
-        const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes(), covers });
+        const drawn = draftPayroll({ people, tags, net, token, notes: await port.notes(), covers, cost: cost?.wei });
         // Someone has to approve it: written down and waiting, with nothing of it made.
         const asks = approversNow((await port.book.read()).policy, Date.now()).length > 0;
         const p = asks ? askApproval(drawn) : drawn;
