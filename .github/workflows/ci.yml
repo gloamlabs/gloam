@@ -701,6 +701,7 @@ jobs:
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-signin-sheet.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-starknet-proxy-rate.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-status.mts
+          ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-relay-gas-warning.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-link.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-revert.mts
           ../mcp/node_modules/.bin/tsx --tsconfig tsconfig.json scripts/selftest-swap-stable.mts

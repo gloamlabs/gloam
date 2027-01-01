@@ -34,6 +34,17 @@ export interface StatusPart {
   note?: string;
 }
 
+/** What a relay account has left to pay network fees with. "out": the relay stopped for it. */
+export interface RelayGas {
+  state: "ok" | "low" | "out";
+  /** "0.0205 ETH", or null when the balance could not be read. */
+  left: string | null;
+  /** About how many more sends that pays for, where the relay counts in sends. */
+  sends: number | null;
+  /** The relay account, which /api/relay shows too: where a top-up goes. */
+  address: string | null;
+}
+
 /** One check's answer. `reason` is a short fixed sentence, never an error's own text. */
 export interface PartCheck extends StatusPart {
   status: Health;
@@ -42,6 +53,8 @@ export interface PartCheck extends StatusPart {
   reason: string | null;
   /** Live facts read with the check ("Latest block 1 s ago"), or null. Never a URL or a key. */
   detail: string | null;
+  /** On a relay whose gas is known (lib/status/gasWarning). */
+  gas?: RelayGas;
 }
 
 /** A package's latest version on npm, as information (no uptime). Null when npm did not answer. */

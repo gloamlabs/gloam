@@ -16,7 +16,7 @@ import {
   type CrossChainAsk,
 } from "@/lib/cashOutCrossChain";
 import { noteRelayQuote } from "@/lib/relayLedger";
-import { fetchRelayQuote, relayAmountRefusal, relayError, type RelayQuoteAnswer } from "@/lib/relayQuote";
+import { fetchRelayQuote, relayAmountRefusal, relayChainOff, relayError, type RelayQuoteAnswer } from "@/lib/relayQuote";
 import { screenAddresses, screenOtherChainAddresses } from "@/lib/screeningServer";
 import { SCREEN_BLOCKED_MESSAGE } from "@/lib/screening";
 import { SOLANA_WALLET_CHECK_MESSAGE, checkSolanaWallet } from "@/lib/solanaRecipient";
@@ -132,6 +132,7 @@ export async function POST(req: Request) {
   const data = answer.data;
   if (!answer.ok || !data) {
     console.warn("xchain_cashout_quote_refused", { status: answer.status, code: relayError(data).code });
+    if (relayChainOff(data)) return fail(503, "Cashing out to another network is paused right now. You can still cash out on the same network.");
     return fail(502, relayAmountRefusal(data) ? "That amount is too small to send to another chain. Try a little more." : "The bridge couldn't make a route right now. Try again.");
   }
   const read = readCrossChainQuote(data, ask);

@@ -67,6 +67,7 @@ import {
   type Health,
   type PackageVersion,
   type PartCheck,
+  type RelayGas,
   type StatusPart,
   type StatusSnapshot,
 } from "./model";
@@ -190,7 +191,7 @@ export function statusParts(): StatusPart[] {
   ];
 }
 
-type Verdict = { status: Health; latencyMs: number | null; reason: string | null; detail?: string | null };
+type Verdict = { status: Health; latencyMs: number | null; reason: string | null; detail?: string | null; gas?: RelayGas };
 
 const ok = (latencyMs: number | null, detail: string | null = null): Verdict => ({ status: "operational", latencyMs, reason: null, detail });
 const slow = (ms: number, detail: string | null = null): Verdict => ({
@@ -264,6 +265,27 @@ export interface RelayNetRead {
  * sends: degraded.
  */
 export function judgeRelayNet(r: RelayNetRead): Verdict {
+  const gas = evmRelayGas(r);
+  return { ...judgeRelayAnswer(r), ...(gas ? { gas } : {}) };
+}
+
+/** About how many sends `gas` pays for: the reserve is a couple of them. */
+const sendsLeft = (gas: { left: bigint; reserve: bigint }): number => (gas.reserve > 0n ? Number((gas.left * 2n) / gas.reserve) : 0);
+
+/** The relay account's gas for the warning, or null when neither the relay nor the chain said. */
+function evmRelayGas(r: RelayNetRead): RelayGas | null {
+  const n = r.api?.network;
+  const out = Boolean(n && n.enabled !== true && n.lowBalance === true);
+  if (!out && !r.gas) return null;
+  return {
+    state: out ? "out" : r.gas!.left < r.gas!.reserve * LOW_GAS_TIMES ? "low" : "ok",
+    left: r.gas ? `${amountText(r.gas.left, r.gas.decimals)} ${r.gas.symbol}` : null,
+    sends: r.gas ? sendsLeft(r.gas) : null,
+    address: n?.relayer ?? null,
+  };
+}
+
+function judgeRelayAnswer(r: RelayNetRead): Verdict {
   const facts: string[] = [];
   if (r.gas) facts.push(`Gas ${amountText(r.gas.left, r.gas.decimals)} ${r.gas.symbol}`);
   if (r.spendPct !== null) facts.push(`${Math.min(100, Math.floor(r.spendPct))}% of this hour's cap used`);
@@ -275,9 +297,7 @@ export function judgeRelayNet(r: RelayNetRead): Verdict {
     return { status: "down", latencyMs: ms, reason: n?.lowBalance ? "Out of gas: paused until it is topped up." : "Paused.", detail };
   }
   if (r.gas && r.gas.left < r.gas.reserve * LOW_GAS_TIMES) {
-    // the reserve is a couple of sends
-    const sends = r.gas.reserve > 0n ? Number((r.gas.left * 2n) / r.gas.reserve) : 0;
-    return { status: "degraded", latencyMs: ms, reason: `Low on gas: about ${sends} sends left.`, detail };
+    return { status: "degraded", latencyMs: ms, reason: `Low on gas: about ${sendsLeft(r.gas)} sends left.`, detail };
   }
   if (n.gasHigh === true) return { status: "degraded", latencyMs: ms, reason: "Waiting for network gas to come down.", detail };
   if (r.spendPct !== null && r.spendPct >= Number(NEW_SEND_SHARE_PCT)) {
@@ -292,6 +312,8 @@ export interface SolanaRelayRead {
   api: { ms: number; on: boolean; funded: boolean } | null;
   /** The relay account's SOL in lamports, read through the site's Solana RPC, or null when unread. */
   lamports: bigint | null;
+  /** The relay account. */
+  relayer?: string | null;
 }
 
 /**
@@ -300,6 +322,32 @@ export interface SolanaRelayRead {
  * which it reports itself unfunded: degraded, so it is topped up first.
  */
 export function judgeSolanaRelay(r: SolanaRelayRead): Verdict {
+  const gas = feeCoinGas(r.api, r.lamports, BigInt(RINGS_RELAY_LOW_LAMPORTS), LOW_GAS_TIMES, 9, "SOL", r.relayer);
+  return { ...judgeSolanaAnswer(r), ...(gas ? { gas } : {}) };
+}
+
+/** A Solana or Starknet relay's gas for the warning: out when it says it is unfunded and its balance is under its line. Null when that is not known. */
+function feeCoinGas(
+  api: { on: boolean; funded: boolean } | null,
+  left: bigint | null,
+  line: bigint,
+  times: bigint,
+  decimals: number,
+  symbol: string,
+  address: string | null | undefined
+): RelayGas | null {
+  if (!api || !api.on || left === null) return null;
+  // unfunded with enough there: it could not read its own balance, which a top-up would not mend
+  if (!api.funded && left >= line) return null;
+  return {
+    state: !api.funded ? "out" : left < line * times ? "low" : "ok",
+    left: `${amountText(left, decimals)} ${symbol}`,
+    sends: null,
+    address: address ?? null,
+  };
+}
+
+function judgeSolanaAnswer(r: SolanaRelayRead): Verdict {
   const low = BigInt(RINGS_RELAY_LOW_LAMPORTS);
   const detail = r.lamports !== null ? `Gas ${amountText(r.lamports, 9)} SOL` : null;
   if (!r.api) return { status: "down", latencyMs: null, reason: "The relay did not answer.", detail };
@@ -355,6 +403,8 @@ export interface StarknetRelayRead {
   api: { ms: number; on: boolean; funded: boolean; moves?: "on" | "off" } | null;
   /** The relay account's STRK (base units), read through the site's Starknet RPC, or null when unread. */
   strk: bigint | null;
+  /** The relay account. */
+  relayer?: string | null;
 }
 
 /** /api/starknet/relay's GET as the status check reads it: null unless it answered ok. No `moves` (an older relay): on. */
@@ -374,6 +424,11 @@ export const STARKNET_WARN_TIMES = 3n;
  * it is topped up first.
  */
 export function judgeStarknetRelay(r: StarknetRelayRead, low: bigint = STARKNET_RELAY_LOW_STRK[STARKNET_NETWORK]): Verdict {
+  const gas = feeCoinGas(r.api, r.strk, low, STARKNET_WARN_TIMES, 18, "STRK", r.relayer);
+  return { ...judgeStarknetAnswer(r, low), ...(gas ? { gas } : {}) };
+}
+
+function judgeStarknetAnswer(r: StarknetRelayRead, low: bigint): Verdict {
   const detail = r.strk !== null ? `Gas ${amountText(r.strk, 18)} STRK` : null;
   if (!r.api) return { status: "down", latencyMs: null, reason: "The relay did not answer.", detail };
   const { ms } = r.api;
@@ -678,7 +733,7 @@ async function checkSolanaRelay(): Promise<Verdict> {
     const value = (bal?.body as { result?: { value?: unknown } } | null | undefined)?.result?.value;
     if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) lamports = BigInt(value);
   }
-  return judgeSolanaRelay({ api, lamports });
+  return judgeSolanaRelay({ api, lamports, relayer });
 }
 
 async function checkSolanaNetwork(): Promise<Verdict> {
@@ -712,7 +767,7 @@ async function checkStarknetRelay(): Promise<Verdict> {
     const r = (bal?.body as { result?: unknown } | null | undefined)?.result;
     if (Array.isArray(r) && typeof r[0] === "string" && STARK_ADDRESS.test(r[0])) strk = BigInt(r[0]) + (typeof r[1] === "string" && STARK_ADDRESS.test(r[1]) ? BigInt(r[1]) << 128n : 0n);
   }
-  return judgeStarknetRelay({ api, strk });
+  return judgeStarknetRelay({ api, strk, relayer });
 }
 
 /** starknet_keccak("balance_of"), the selector the app's own reads use. */
@@ -934,7 +989,7 @@ export async function runStatusChecks(): Promise<StatusSnapshot> {
   const byId = new Map<string, Verdict>(verdicts);
   const parts: PartCheck[] = statusParts().map((p) => {
     const v = byId.get(p.id) ?? { status: "down" as const, latencyMs: null, reason: "Not checked." };
-    return { ...p, status: v.status, latencyMs: v.latencyMs, reason: v.reason, detail: v.detail ?? null };
+    return { ...p, status: v.status, latencyMs: v.latencyMs, reason: v.reason, detail: v.detail ?? null, ...(v.gas ? { gas: v.gas } : {}) };
   });
   return { checkedAt: Date.now(), overall: worst(parts.map((c) => c.status)), parts, packages };
 }
