@@ -22,7 +22,9 @@ import { noteRelayQuote } from "@/lib/relayLedger";
 import {
   RELAY_DEPOSIT_ADDRESS,
   fetchRelayQuote,
+  bridgePausedMessage,
   relayAmountRefusal,
+  relayChainOff,
   relayDepositAddress,
   relayError,
   relayFees,
@@ -155,6 +157,7 @@ export async function POST(req: Request) {
   const out = data?.details?.currencyOut;
   if (!answer.ok || (!chain.swap && !fromWallet && !RELAY_DEPOSIT_ADDRESS.test(depositAddress)) || !requestId || !out) {
     if (!answer.ok) console.warn("[bridge/quote] Relay refused the quote", { status: answer.status, code: relayError(data).code, from: chain.id });
+    if (!answer.ok && relayChainOff(data)) return fail(503, bridgePausedMessage(chain.name, dest.chain));
     return fail(502, relayAmountRefusal(data) ? "That amount is too small to bridge. Try a little more." : "The bridge couldn't make a route right now. Try again.");
   }
 

@@ -1,15 +1,15 @@
 /**
- * Every new deposit on a mainnet is paused, 1 Jan 2027: the Relay bridge, which
- * Gloam uses to bring money in, was exploited and has paused. It covers every EVM
- * vault, Solana and Starknet, and every way of bringing money in from another
- * network. Nothing on chain changed. Money already private, and a transfer that
- * is already on its way, work as before: private payments, claim links, swaps,
+ * Pauses every new deposit on a mainnet at once. Used on 1 Jan 2027, when the Relay
+ * bridge, which Gloam uses to bring money in, was exploited and paused. It covers
+ * every EVM vault, Solana and Starknet, and every way of bringing money in from
+ * another network. Nothing on chain changes. Money already private, and a transfer
+ * that is already on its way, work as before: private payments, claim links, swaps,
  * payroll, cash out, the move to the new vault, and finishing a bring-in.
  * Testnets stay open.
  *
- * Reopen: set `all` to false (or revert the commit that added it) and deploy.
+ * To pause again: set `all` to true and deploy.
  */
-export const DEPOSIT_PAUSE = { all: true };
+export const DEPOSIT_PAUSE = { all: false };
 
 /**
  * The older pause, still underneath: deposits into the EVM vaults are paused from the app, the bring-in API and the

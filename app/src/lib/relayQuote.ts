@@ -140,6 +140,17 @@ export function relayChainOff(data: unknown): boolean {
   return relayError(data).code === "CHAIN_DISABLED";
 }
 
+/**
+ * Said when Relay has switched off one end of a route. It brings networks back one
+ * at a time after a pause, and its answer doesn't say which end is off, so this
+ * names both. Nothing was sent: an order is refused before there is anything to pay.
+ */
+export function bridgePausedMessage(from: string, to: string): string {
+  return from === to
+    ? `Swapping on ${to} is paused right now. Try again later.`
+    : `The bridge from ${from} to ${to} is paused right now. Pay from another network, or try again later.`;
+}
+
 /** Codes that say nothing about the amount: the key, a limit, or Relay itself. */
 const NOT_THE_AMOUNT = new Set(["UNAUTHORIZED_QUOTE", "FORBIDDEN", "RATE_LIMITED", "SERVICE_UNAVAILABLE", "UNKNOWN_ERROR"]);
 
