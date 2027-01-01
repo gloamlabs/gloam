@@ -368,7 +368,7 @@ export default function Home({ start = null }: { start?: Open }) {
         {available && !firstDay ? (
           <Tiles stack={stack}>
             <Tile picture={<Pictures list={cash.logos.length ? cash.logos : CASH_LOGOS} />} label="Cash" {...(nothingSure ? { value: notYet } : { usd: cash.usd, sealed })} hint="Shows where it sits" onPress={() => look('cash')} />
-            <Tile picture={<CoinStacks />} label="Earn" value={rate ? `Up to ${rate.says}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
+            <Tile picture={<CoinStacks />} label="Yields" value={rate ? `Up to ${rate.says}% APY` : 'On your cash'} hint="Says how it works" onPress={() => setOpen('earn')} />
             <Tile picture={<Pictures list={coins.logos.length ? coins.logos : COIN_LOGOS} />} label="Invest" {...(nothingSure ? { value: notYet } : { usd: coins.usd, sealed })} hint="Shows the coins you hold" onPress={() => look('invest')} />
             <Tile picture={<Faces />} label="Payroll" value={payday} hint="Opens your team" onPress={() => setOpen('payroll')} />
           </Tiles>

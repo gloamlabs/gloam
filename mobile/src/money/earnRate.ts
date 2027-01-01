@@ -1,5 +1,5 @@
 /**
- * What lending dollars pays right now, for Home's Earn tile: the best rate Aave's own
+ * What lending dollars pays right now, for Home's Yields tile: the best rate Aave's own
  * contracts give for USDC or USDT on the networks the app already reads. Never a number
  * typed in here. Asking says nothing about a wallet: the question is the same for everyone.
  */

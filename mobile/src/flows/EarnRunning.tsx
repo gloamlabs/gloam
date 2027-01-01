@@ -32,7 +32,7 @@ export function EarnRunning({ value, made, rate, onTakeOut, onAdd, onClose }: { 
   return (
     <Tray
       page
-      title="Earn"
+      title="Yields"
       stepKey="running"
       onClose={onClose}
       footer={
@@ -67,7 +67,7 @@ export function EarnTakingOut({ total, back, onClose }: { total: number; back: n
   const reached = Math.round((back / total) * LINES);
   const all = back >= total;
   return (
-    <Tray page title="Earn" stepKey="out" onClose={onClose} footer={<Button label="Done" large onPress={onClose} />}>
+    <Tray page title="Yields" stepKey="out" onClose={onClose} footer={<Button label="Done" large onPress={onClose} />}>
       <View style={{ paddingTop: 18 }}>
         <T size={13} weight="medium" tone="soft">
           {all ? 'Back in Cash' : 'Taking out'}

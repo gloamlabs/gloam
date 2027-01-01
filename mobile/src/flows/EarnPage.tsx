@@ -21,7 +21,7 @@ const dollars = (v: number) => {
 };
 
 /**
- * Earn: how much of your cash to lend, and what that would come to. The rate is read from
+ * Yields: how much of your cash to lend, and what that would come to. The rate is read from
  * Aave (money/earnRate) and the rest is arithmetic on it. Nothing is lent from here yet:
  * the button is off and the line above it says so.
  */
@@ -37,7 +37,7 @@ export function EarnPage({ rate, cash, sealed, onClose }: { rate: { apy: number;
   return (
     <Tray
       page
-      title="Earn"
+      title="Yields"
       stepKey="earn"
       onClose={onClose}
       footer={
