@@ -207,6 +207,28 @@ export type NetworkLine = {
   pending: boolean;
 };
 
+/** Money still in one network's old vault: where, and how much of each token. */
+export type OldVaultMoney = { key: NetworkKey; name: string; chainId: number; amounts: string[] };
+
+/**
+ * The network to send somebody to for money still in an old vault, or null.
+ * Home's move card only shows on the network it moves, so this looks at the
+ * others, the one holding most first (the order `lines` come in). Null while
+ * the network shown has some of its own: that card is already there, and one
+ * move at a time is enough.
+ */
+export function oldVaultElsewhere(lines: readonly NetworkLine[], shown: string): OldVaultMoney | null {
+  const left = lines.filter((l) => l.assets.some((a) => a.inOldVault > 0n));
+  const l = left[0];
+  if (!l || left.some((x) => x.key === shown)) return null;
+  return {
+    key: l.key,
+    name: l.name,
+    chainId: l.chainId,
+    amounts: l.assets.filter((a) => a.inOldVault > 0n).map((a) => `${displayAmount(a.inOldVault, a.decimals)} ${a.symbol}`),
+  };
+}
+
 export type UnifiedTotals = {
   /** Networks holding something, the largest first (in dollars, then by amount where nothing is priced). */
   lines: NetworkLine[];

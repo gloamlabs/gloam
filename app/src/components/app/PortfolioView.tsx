@@ -36,6 +36,7 @@ import { useUnifiedBalance } from "@/hooks/useUnifiedBalance";
 import {
   feedUnitUsd,
   needsMarks,
+  oldVaultElsewhere,
   scopesOf,
   unifiedTotals,
   type BalanceNetwork,
@@ -68,6 +69,7 @@ import { MobileBalanceView } from "./MobileBalanceView";
 import { RecoveryNudge } from "./RecoveryPanel";
 import { OnboardingCard } from "./OnboardingCard";
 import { MoveToNewVault } from "./MoveToNewVault";
+import { OldVaultElsewhere } from "./OldVaultElsewhere";
 import { PaymentNoteLine } from "./PaymentNote";
 import { TokenLogo } from "./TokenLogo";
 import { HomeBreakdown, NetworkValue, type BreakdownRow, type NoteLine } from "./HomeBreakdown";
@@ -485,6 +487,8 @@ export function PortfolioView() {
       };
     });
   }, [unified.group, unified.active, unified.failed, unified.states, unified.checkedAt, network.key, balanceSyncing, restoring, totals]);
+  /** Money in another network's old vault: the move card below only shows on its own network. */
+  const leftElsewhere = totals ? oldVaultElsewhere(totals.lines, network.key) : null;
   const ordered = useMemo(() => orderRows(rows), [rows]);
   const coverage = useMemo(() => coverageOf(rows), [rows]);
   const lead = primaryAction(rows);
@@ -861,6 +865,7 @@ export function PortfolioView() {
 
       {/* A network that moved to its post-quantum vault: one action moves what is left in the old one. */}
       {isConnected && onProduct && address && network.legacyVault && <MoveToNewVault network={network} address={address} />}
+      {isConnected && address && leftElsewhere && <OldVaultElsewhere money={leftElsewhere} />}
 
       {/* Recovery: back the private balance up, or bring it back on a new device. */}
       {onProduct && shieldLive && (

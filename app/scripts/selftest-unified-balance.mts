@@ -13,6 +13,8 @@
  *    own prices, EURC converted at the euro's dollar rate from the markets feed (never
  *    $1), and left out and listed by amount when no rate can be read, a price still
  *    loading holding the figure back, the split largest first
+ *  - money still in an old vault on a network the page isn't on is named, with what is
+ *    there; never while the network shown has some of its own to move
  *  - how current each network is: never checked (listed), checked long ago (refreshed
  *    quietly), nothing to check (no notes, its payment board read)
  *  - the record of checks: per account, sealed on disk (no network names in the clear),
@@ -181,6 +183,21 @@ await test("each network: its new vault and its old vault together, spendable no
   assert.ok(![...all.values()].flat().some((r) => r.amount === BigInt(units(3000, USDG.decimals))), "another wallet's notes never");
   assert.equal(ub.holdingsAcross(null, ub.shownBalanceGroup(rh)!).size, 0, "signed out: nothing");
   if (!bnbOn) assert.ok(!all.has("bnb-mainnet"), "BNB Chain's notes stay out while it is off");
+});
+
+await test("money in another network's old vault is named, one network at a time", () => {
+  const group = ub.shownBalanceGroup(rh)!;
+  const { lines } = ub.unifiedTotals(group, ub.holdingsAcross(ME, group), (net, asset) => ub.feedUnitUsd(net, asset, feeds));
+  assert.equal(ub.oldVaultElsewhere(lines, "robinhood-mainnet"), null, "the network shown has its own move to do first");
+  const first = lines.find((l) => l.assets.some((a) => a.inOldVault > 0n))!;
+  const from = ub.oldVaultElsewhere(lines, "tempo-mainnet")!;
+  assert.equal(from.key, first.key, "the one holding most first");
+  const onBase = ub.oldVaultElsewhere(lines.filter((l) => l.key !== "robinhood-mainnet"), "robinhood-mainnet")!;
+  assert.equal(onBase.key, "base-mainnet");
+  assert.equal(onBase.chainId, 8453);
+  assert.deepEqual(onBase.amounts, ["0.50 ETH"], "only what is in the old vault, not the network's whole balance");
+  const moved = lines.map((l) => ({ ...l, assets: l.assets.map((a) => ({ ...a, inOldVault: 0n })) }));
+  assert.equal(ub.oldVaultElsewhere(moved, "tempo-mainnet"), null, "nothing left: nothing said");
 });
 
 await test("the total: priced from the feeds, the shown network by the page's prices, EURC at the euro's rate", () => {
