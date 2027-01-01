@@ -36,7 +36,8 @@ const { getActiveNetwork } = await import("../src/lib/networks");
 const { getAllNotes } = await import("../src/lib/noteVault");
 const { activeSpendableNotes, loadLocalNotes, saveLocalNote } = await import("../src/lib/shield");
 const { decodeNotePackage } = await import("../src/lib/notePackage");
-const { loadBatches, newBatch, runPayroll, saveBatch, RUN_ELSEWHERE } = await import("../src/lib/payroll");
+const { loadBatches, newBatch, runPayroll, saveBatch, RELAY_LIMIT_PAUSE, RUN_ELSEWHERE } = await import("../src/lib/payroll");
+const { RelaySubmitError } = await import("../src/lib/relay/client");
 const { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } = await import("../src/lib/payrollStore");
 const { makeSentLink, paymentNullifier } = await import("../src/lib/sentLinks");
 const { loadSentLinks, markSentLinksUsed, openSentLinks, restoreSentLinks, saveSentLink } = await import(
@@ -408,6 +409,98 @@ await test("a relay that sent it but lost its reply: paid once the pool shows it
   );
   assert.equal(run.rows[0].status, "paid");
   assert.equal(run.status, "done");
+});
+
+await test("a relay that refuses a payment: nothing went out, so the run stops, says why, and resumes at once", async () => {
+  for (const code of ["spend_cap", "rate_limit", "relay_empty", "busy", "check_failed"]) {
+    const pool = mockPool();
+    const me = employer();
+    const spend = await fund(pool, me, 9_000n, `dep-${code}`);
+    const batch = runFor(me, [1_000n, 2_000n]);
+    const said = `The relay said no: ${code}.`;
+    // the hourly limit gets payroll's own words: what happened to the run, and when to go on
+    const why = code === "spend_cap" ? RELAY_LIMIT_PAUSE : said;
+    let asked = 0;
+    await assert.rejects(
+      runPayroll(
+        batch,
+        deps(pool, (t) => {
+          asked += 1;
+          if (asked === 1) return pool.land(t);
+          throw new RelaySubmitError(said, code);
+        })
+      ),
+      (e: Error) => e.message === why
+    );
+    const left = await stored(batch.id);
+    assert.equal(asked, 2, "the run stops at the refusal, and asks nothing more of the relay");
+    assert.equal(left.status, "paused");
+    assert.deepEqual(left.rows.map((r) => r.status), ["paid", "queued"], "the person not paid waits; nobody is called sent or failed");
+    const row = left.rows[1];
+    assert.equal(row.error, why);
+    assert.equal(row.sentAt, undefined, "never called sent");
+    assert.equal(row.spendNullifier, undefined, "a payment the relay refused was never handed out, so nothing is kept of it");
+    assert.equal(byId(spend.id).status, "recovered");
+    assert.deepEqual(counted(me), [left.rows[0].changeNoteId], "the rest of the money still counts");
+
+    // Resumed straight away, with no ten-minute wait: the second person is paid, once.
+    const sent: Transfer[] = [];
+    const done = await runPayroll(left, deps(pool, pool.land, sent));
+    assert.equal(done.status, "done");
+    assert.deepEqual(done.rows.map((r) => r.status), ["paid", "paid"]);
+    assert.equal(sent.length, 1);
+  }
+});
+
+await test("a refused resend of a payment that went out before keeps it exactly as it is", async () => {
+  const pool = mockPool();
+  const me = employer();
+  await fund(pool, me, 5_000n, "dep-resend");
+  let first: Hex | undefined;
+  const run = await runPayroll(
+    runFor(me, [1_000n]),
+    deps(pool, (t) => (first = pool.hold(t)))
+  );
+  assert.equal(run.rows[0].status, "unconfirmed");
+  const later = await storedLater(run.id);
+  const before = { ...later.rows[0] };
+  await assert.rejects(
+    runPayroll(
+      later,
+      deps(pool, () => {
+        throw new RelaySubmitError("The relay has reached its limit.", "spend_cap");
+      })
+    ),
+    (e: Error) => e.message === RELAY_LIMIT_PAUSE
+  );
+  const kept = (await stored(run.id)).rows[0];
+  assert.equal(kept.status, "unconfirmed", "its first send may still land");
+  for (const k of ["spendNullifier", "paymentCommitment", "ticket", "paymentSecret", "changeNoteId", "sentAt", "txHash"] as const)
+    assert.equal(kept[k], before[k], `${k} is kept`);
+  // the first one lands after all: settled from the chain, nothing sent again
+  await pool.mine(first!);
+  const done = await runPayroll(await stored(run.id), deps(pool, nothingSent));
+  assert.equal(done.rows[0].status, "paid");
+});
+
+await test("a note spent on another device while the relay refuses: a fresh note pays, the run goes on", async () => {
+  const pool = mockPool();
+  const me = employer();
+  const small = await fund(pool, me, 1_000n, "dep-small");
+  await fund(pool, me, 5_000n, "dep-big");
+  let asked = 0;
+  const done = await runPayroll(
+    runFor(me, [1_000n]),
+    deps(pool, (t) => {
+      if (++asked > 1) return pool.land(t);
+      pool.spent.add(lc(t.nullifier));
+      throw new RelaySubmitError("This note was already spent.", "AlreadySpent");
+    })
+  );
+  assert.equal(done.status, "done");
+  assert.equal(done.rows[0].status, "paid");
+  assert.equal(asked, 2);
+  assert.equal(byId(small.id).status, "recovered");
 });
 
 await test("a run holding a payment that may land is never pruned", async () => {

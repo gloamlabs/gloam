@@ -48,6 +48,8 @@ import { cleanPaymentNote } from "@/lib/paymentNote";
 import { keepPaidCodes, loadStoredRun, saveBatch } from "@/lib/payrollStore";
 import { markPrivatePaid } from "@/lib/firstPayment";
 import { countLinkCreated } from "@/lib/funnel";
+import { RelaySubmitError } from "@/lib/relay/client";
+import { relayMaybeSent } from "@/lib/relay/landed";
 import { getActiveNetwork, getNetwork, NETWORK_KEYS, type GloamNetwork } from "@/lib/networks";
 import {
   activeSpendableNotes,
@@ -835,6 +837,9 @@ const LAND_WINDOW_MS = 10 * 60_000;
 const STILL_CONFIRMING = "Sent. The network hasn't confirmed it yet. Resume the run in a minute to check.";
 const NOT_CONFIRMED =
   "Not confirmed yet. Gloam keeps this payment as it is, and it can only ever land once. Resume the run to check again.";
+/** The relay's hourly limit, told for a run: who is paid stays paid, and the rest wait. */
+export const RELAY_LIMIT_PAUSE =
+  "Gloam's relay has reached its limit for this hour, so the run is paused. Everyone marked paid is paid. Resume in an hour to pay the rest.";
 const RESEND_BLOCKED = "Could not rebuild this payment exactly as it was sent, so it is kept as it is.";
 
 /**
@@ -895,6 +900,11 @@ async function holdUnconfirmed(row: PayrollRow, why: string, emit: () => Promise
   row.error = why;
   await emit();
   throw new PayrollStop();
+}
+
+/** The relay answered no before it sent anything (its hourly limit, no gas, a failed check), so this send never went out. */
+function refusedByRelay(e: unknown): e is RelaySubmitError {
+  return e instanceof RelaySubmitError && !relayMaybeSent(e);
 }
 
 /** The wallet prompt was turned down, so this send never went out. */
@@ -1071,6 +1081,7 @@ async function payRow(
     }
 
     let declined = false;
+    let refused = null as RelaySubmitError | null;
     try {
       let w: TransferWitness;
       if (note) {
@@ -1163,8 +1174,9 @@ async function payRow(
           commitments: [row.paymentCommitment!, fieldToBytes32(w.publicInputs.newCommitment1)],
         });
       } catch (e) {
-        if (isDeclined(e)) {
-          declined = true;
+        if (refusedByRelay(e)) refused = e;
+        else if (isDeclined(e)) declined = true;
+        if (refused || declined) {
           row.sentAt = lastSend.sentAt;
           row.txHash = lastSend.txHash;
         }
@@ -1184,7 +1196,9 @@ async function payRow(
     } catch (e) {
       if (e instanceof PayrollStop) throw e;
       // a wallet's or viem's long text (account, contract, calldata) is cut to plain words
-      const msg = walletErrorForPeople(e, "Payment failed");
+      const msg = refused?.code === "spend_cap" ? RELAY_LIMIT_PAUSE : walletErrorForPeople(e, "Payment failed");
+      // what a new try can put right: a note spent elsewhere, or a vault that moved on
+      let again = refused?.code === "UnknownRoot";
       if (row.spendNullifier && declined && !row.sentAt) {
         // Turned down before this payment ever went out: nothing can land.
         discardPending(row);
@@ -1195,13 +1209,27 @@ async function payRow(
           await settlePaid(batch, row, deps, emit);
           return;
         }
-        if (outcome === "unknown" || (outcome === "pending" && (await mayStillLand(deps.client, row)))) {
+        // refused, and never sent before this: nothing of it is out, whatever a failed read says
+        const neverOut = refused !== null && !row.sentAt;
+        if (!neverOut && (outcome === "unknown" || (outcome === "pending" && (await mayStillLand(deps.client, row))))) {
           // keep the row and the payee's code: resuming settles it from the chain
           await holdUnconfirmed(row, STILL_CONFIRMING, emit);
         }
-        if (outcome === "dead") discardDead(row);
+        if (outcome === "dead") {
+          discardDead(row);
+          again = true;
+        } else if (neverOut) discardPending(row);
       }
       row.error = msg;
+      if (refused && !(again && attempt < 3)) {
+        // The relay would refuse the next person too: stop here and say why. Nobody is called
+        // failed, and a payment that went out before this try stays exactly as it is.
+        const kept = Boolean(row.spendNullifier && row.sentAt);
+        row.status = kept ? "unconfirmed" : "queued";
+        if (kept) row.error = NOT_CONFIRMED;
+        await emit();
+        throw new Error(msg);
+      }
       if (declined) {
         // Resuming asks the wallet again (for the same payment, if one is still on record).
         row.status = "queued";
