@@ -26,8 +26,9 @@ import { moveRevertedNotes } from "./claimSweep";
 import { freshPath, networkOfNote, spendPlanFor, spendWaitMessage, splitNote } from "./cashOutSplit";
 import type { PoseidonMerklePath } from "./merklePoseidon";
 import { provingLine, stepStatus } from "./progressCopy";
-import { RelaySubmitError, relayNameClaim, waitForTx } from "./relay/client";
+import { RelaySubmitError, relayNameClaim, waitForReceipt, waitForTx } from "./relay/client";
 import { publicClientFor } from "./rhClient";
+import { tookIn } from "./vaultHistory";
 import { assertNoteOnNetwork, saveLocalNote, shieldPoolAbi, updateLocalNote, type LocalNote } from "./shield";
 import { getNetwork } from "./networks";
 import { GLOAM_TOKEN } from "./buybacks";
@@ -189,13 +190,13 @@ export async function runPrivateNameClaim(args: {
   const sent = { hash, at: Date.now() };
   await updateLocalNote(refundNote.id, { nameClaim: { ...info, sent } }).catch(() => {});
   args.onStatus(`Saving @${args.claim.name} on Robinhood Chain…`);
-  let outcome: "success" | "reverted";
+  let receipt: Awaited<ReturnType<typeof waitForReceipt>>;
   try {
-    outcome = await waitForTx(hash, undefined, client);
+    receipt = await waitForReceipt(hash, undefined, client);
   } catch {
     throw new Error(CLAIM_MAYBE_SENT);
   }
-  if (outcome === "reverted") {
+  if (receipt.status === "reverted") {
     const spent = await client
       .readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "isSpent", args: [nullifier] })
       .catch(() => null);
@@ -207,10 +208,13 @@ export async function runPrivateNameClaim(args: {
     throw new Error(CLAIM_REVERTED);
   }
 
-  // Landed: the name, or (if someone sent the unshield on its own first) the refund note.
-  const refunded = await client
-    .readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [refundNote.commitment] })
-    .catch(() => null);
+  // Landed: the name, or (if someone sent the unshield on its own first) the refund note. The
+  // receipt says which: a read a moment behind it would write off a refund that did come back.
+  const refunded = receipt.logs
+    ? tookIn(receipt.logs, network.pool, refundNote.commitment)
+    : await client
+        .readContract({ address: network.pool, abi: shieldPoolAbi, functionName: "commitmentSeen", args: [refundNote.commitment] })
+        .catch(() => null);
   // either way the note is spent
   updateLocalNote(target.id, { status: "recovered", movedBack: false, txHash: hash });
   // unread: the refund note stays pending until a sync sees which it was

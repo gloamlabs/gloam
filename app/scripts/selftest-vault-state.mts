@@ -53,7 +53,7 @@ win.clearTimeout = clearTimeout;
 localStorage.setItem("gloam.network", "robinhood-mainnet");
 
 const nets = await import("../src/lib/networks");
-const { POOL_HISTORY_ABI } = await import("../src/lib/vaultHistory");
+const { POOL_HISTORY_ABI, tookIn } = await import("../src/lib/vaultHistory");
 const vaultState = await import("../src/lib/vaultState");
 const { publicClientFor } = await import("../src/lib/rhClient");
 const { markSpentNotes } = await import("../src/lib/spentCheck");
@@ -140,6 +140,12 @@ function answer(method: string, params: unknown[]): unknown {
         logIndex: toHex(l.index),
         removed: false,
       }));
+  }
+  if (method === "eth_getTransactionReceipt") {
+    const l = logs.find((x) => x.tx === params[0]);
+    if (!l) return null;
+    const at = { blockNumber: toHex(l.block), blockHash: toHex(l.block, { size: 32 }), transactionHash: l.tx, transactionIndex: "0x0" };
+    return { ...at, status: "0x1", type: "0x2", from: ETH, to: l.address, contractAddress: null, gasUsed: "0x1", cumulativeGasUsed: "0x1", effectiveGasPrice: "0x1", logsBloom: "0x", logs: [{ ...at, address: l.address, topics: l.topics, data: l.data, logIndex: toHex(l.index), removed: false }] };
   }
   // the vault's other views (the tree a payment that lands is placed in): not part of this test
   if (method === "eth_call") throw new Error("execution reverted");
@@ -312,6 +318,20 @@ await test("a block the chain takes back takes its spend with it; a new page rea
   const at2 = sent.length;
   await vaultState.syncVaultState(client, rh, { head: HEAD });
   assert.ok(sent.slice(at2).some((r) => r.method === "eth_getLogs" && r.from === rh.deployBlock), "read from the vault's first block");
+});
+
+await test("what a transaction did shows from its receipt on, though the copy was read a moment before it", async () => {
+  const seen = (c: Hex) => client.readContract({ address: NEW, abi: parseAbi(["function commitmentSeen(bytes32) view returns (bool)"]), functionName: "commitmentSeen", args: [c] });
+  const back = rand32();
+  assert.equal(await seen(back), false, "the copy is fresh, and hasn't got it");
+  HEAD += 1n;
+  const l = deposit(NEW, back, HEAD);
+  const receipt = await client.waitForTransactionReceipt({ hash: l.tx, pollingInterval: 20 });
+  assert.equal(await seen(back), true, "a refund that came back is never read as not there");
+  // and the receipt says it by itself, for its own vault alone
+  assert.equal(tookIn(receipt.logs, NEW, back), true);
+  assert.equal(tookIn(receipt.logs, OLD, back), false);
+  assert.equal(tookIn(receipt.logs, NEW, rand32()), false);
 });
 
 /* ------------------------------------------------------------ a payment message, real or made up */

@@ -132,6 +132,12 @@ export function decodeHistory(logs: Log[]): HistoryEvent[] {
   return sortHistory(out);
 }
 
+/** Whether the vault at `pool` took in `commitment`, by a transaction's own logs: no read, so never a node a block behind. */
+export function tookIn(logs: readonly Log[], pool: string, commitment: string): boolean {
+  const own = logs.filter((l) => l.address.toLowerCase() === pool.toLowerCase());
+  return decodeHistory(own).some((e) => e.c.some((c) => c.toLowerCase() === commitment.toLowerCase()));
+}
+
 function memoText(memo: Hex): string | null {
   const hex = memo.startsWith("0x") ? memo.slice(2) : memo;
   if (hex.length % 2 || hex.length / 2 > MEMO_MAX) return null;

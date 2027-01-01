@@ -18,6 +18,7 @@ import {
   nameFromClaimInput,
   nameFromPayInput,
   nameProblem,
+  namePqStep,
   nameStillPays,
   namesReader,
   readNameRecord,
@@ -296,6 +297,21 @@ await test("right before sealing to gloamr2, a dropped GloamNamesPQ read fails t
   const plain = await lookupNameRecord("duke", namesReader(null, registry, { strict: true }));
   assert.ok(plain && plain !== "failed");
   assert.equal(plain.tag, classic);
+});
+
+await test("a name paired with somebody else's ML-KEM key says so to its holder", async () => {
+  const { tag } = await generateReceiveKey();
+  const classic = classicAddress(tag)!;
+  const { tag: theirs } = await generateReceiveKey();
+  const foreign = `${tag.slice(0, 8)}not-this-one`; // the same P-256 key with another ML-KEM key: not equal to `tag`
+  assert.equal(namePqStep(tag, { tag, classicTag: classic }), null, "its own key");
+  assert.equal(namePqStep(tag, { tag: classic, classicTag: classic }), "add");
+  assert.equal(namePqStep(tag, { tag: foreign, classicTag: classic }), "other");
+  // a holder whose address is still gloamr1 had no word of it before
+  assert.equal(namePqStep(classic, { tag, classicTag: classic }), "other");
+  assert.equal(namePqStep(classic, { tag: classic, classicTag: classic }), null);
+  // a name on another address is the other notice's
+  assert.equal(namePqStep(tag, { tag: theirs, classicTag: classicAddress(theirs)! }), null);
 });
 
 await test("a private claim counts as landed when the name pays either form of the key", async () => {
