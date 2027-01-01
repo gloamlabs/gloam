@@ -11,7 +11,9 @@ import { balanceRows, useChains } from '@/money/chains/ChainsProvider';
 import { useBringIns } from '@/money/chains/BringInProvider';
 import { useFarBuys } from '@/money/FarBuyProvider';
 import { foldTrips } from '@/money/history';
+import type { LastBalance } from '@/money/lastBalance';
 import { useMoney } from '@/money/MoneyProvider';
+import { useLastBalance } from '@/money/useLastBalance';
 import { useSession } from '@/session';
 
 /** The network filter's "everything" value. */
@@ -31,6 +33,8 @@ type Activity = {
   coinBalance: (symbol: string) => number;
   /** The balance on one network, or on all of them. */
   balanceOn: (net: string) => number;
+  /** What it was when it was last read whole, until this run has read it: for showing only (money/lastBalance). */
+  last: LastBalance | null;
   /** What that balance was at 36 moments up to now (data/balanceLine); null where it can't be told. */
   lineOn: (net: string, span: Span) => (number | null)[];
   /** A payment made on this phone: shown at the top, and taken off (or added to) its coin. */
@@ -39,7 +43,7 @@ type Activity = {
 
 type Book = { moves: Move[]; seeded: boolean; delta: Record<string, number> };
 
-const Ctx = createContext<Activity>({ save: () => {}, moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, lineOn: () => [], record: () => {} });
+const Ctx = createContext<Activity>({ save: () => {}, moves: [], balance: 0, coinBalance: () => 0, balanceOn: () => 0, last: null, lineOn: () => [], record: () => {} });
 
 function opening(empty: boolean): Book {
   return { moves: empty ? [] : seed, seeded: !empty, delta: {} };
@@ -57,6 +61,14 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const money = useMoney();
   const chains = useChains();
+  // The vaults' answer (src/money) and the Solana and Starknet accounts' (src/money/chains).
+  const real = useMemo(() => balanceRows(money.holdings, chains.holdings), [money.holdings, chains.holdings]);
+  const last = useLastBalance({
+    owner: MONEY_LIVE && owner && !money.preview ? owner.toLowerCase() : null,
+    status: money.status,
+    whole: money.status === 'ready' && !money.error && chains.settled && !chains.failed.length && chains.holdings.every((h) => h.usd !== null),
+    rows: real,
+  });
   // Money moving from the Gloam wallet into Starknet, until its own history there lists it.
   const { moves: coming } = useBringIns();
   // Buys paid for from another network: one row each, whatever steps they are made of.
@@ -85,8 +97,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Activity>(() => {
     if (MONEY_LIVE) {
-      // The vaults' answer (src/money) and the Solana and Starknet accounts' (src/money/chains).
-      const rows = balanceRows(money.holdings, chains.holdings);
+      const rows = real;
       const coinBalance = (symbol: string) => rows.filter((h) => h.symbol === symbol).reduce((s, h) => s + h.usd, 0);
       const balanceOn = (net: string) => rows.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + h.usd, 0);
       // History from the backup (and payments on their way), with anything made on this phone on top,
@@ -103,7 +114,7 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
           span,
         });
       };
-      return { saved, save, moves, balance: balanceOn(ALL), coinBalance, balanceOn, lineOn, record };
+      return { saved, save, moves, balance: balanceOn(ALL), coinBalance, balanceOn, last, lineOn, record };
     }
     const coinBalance = (symbol: string) => {
       const base = book.seeded ? (holdings.find((h) => h.symbol === symbol)?.usd ?? 0) : 0;
@@ -112,8 +123,8 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
     const balanceOn = (net: string) => holdings.filter((h) => net === ALL || h.network === net).reduce((s, h) => s + coinBalance(h.symbol), 0);
     const lineOn = (net: string, span: Span) =>
       balanceLine({ balance: balanceOn(net), track: book.seeded ? sampleTrack.filter((x) => net === ALL || x.network === net) : [], rest: { balance: 0, moves: book.seeded ? [] : book.moves.filter((m) => net === ALL || (m.network ?? COIN_NETWORK[m.coin]) === net) }, span });
-    return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, lineOn, record };
-  }, [book, record, saved, money.holdings, money.moves, money.track, chains.holdings, chains.moves, coming, buying, trips]);
+    return { saved, save, moves: book.moves, balance: balanceOn(ALL), coinBalance, balanceOn, last: null, lineOn, record };
+  }, [book, record, saved, real, last, money.moves, money.track, chains.holdings, chains.moves, coming, buying, trips]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -26,6 +26,12 @@ export function whenLabel(at: number, now = Date.now()) {
   return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/** The same inside a sentence: just now, 2:14 PM, yesterday, Mon, Nov 28. */
+export function whenSaid(at: number, now = Date.now()) {
+  const w = whenLabel(at, now);
+  return w === 'Now' ? 'just now' : w === 'Yesterday' ? 'yesterday' : w;
+}
+
 /** Section header in history: Today, Yesterday, Mon 30 Nov. */
 export function dayLabel(at: number, now = Date.now()) {
   const d = daysAgo(at, now);

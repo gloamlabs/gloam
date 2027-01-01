@@ -20,6 +20,7 @@ import { HomeHeader } from '@/components/HomeHeader';
 import { lineHeights, NO_LINES, type Span } from '@/data/balanceLine';
 import { kindOf, type Kind } from '@/data/cash';
 import { usd, type Move } from '@/data/mock';
+import { whenSaid } from '@/data/time';
 import { useActivity } from '@/activity';
 import { useAuth } from '@/auth/Auth';
 import { spokenMove } from '@/components/MoveRow';
@@ -32,6 +33,7 @@ import { finished } from '@/money/payrollBook';
 import { dueShort } from '@/money/paydayCalendar';
 import { usePayroll } from '@/payroll';
 import { NOT_IN } from '@/money/history';
+import { whileReading } from '@/money/lastBalance';
 import { useMoney } from '@/money/MoneyProvider';
 import type { PaymentRunView } from '@/money/multiSend';
 
@@ -44,7 +46,7 @@ import { takeIncoming, useIncoming } from '@/links/opened';
 import { CashPage } from '@/flows/CashPage';
 import { ChainAddFlow } from '@/flows/ChainAddFlow';
 import type { ChainSendMode } from '@/flows/ChainSendFlow';
-import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
+import { CHAIN_NETWORK, chainList, chainNamed, OPEN_CHAINS } from '@/money/chains/assets';
 import { toAdd, useBeingAdded } from '@/money/chains/beingAdded';
 import { useChains, type ChainAccount } from '@/money/chains/ChainsProvider';
 import { unitsText } from '@/money/chains/rules';
@@ -94,7 +96,7 @@ export default function Home({ start = null }: { start?: Open }) {
   const { team, current: paying, running: isPaying, approval: approving, calendar: paydays, today } = usePayroll();
   const paidSoFar = paying?.rows.filter((r) => r.state === 'paid').length ?? 0;
   const payday = paying && !finished(paying.status) ? (isPaying ? `Paying ${paidSoFar + 1} of ${paying.rows.filter((r) => r.state !== 'left').length}` : approving && approving.k !== 'approved' ? 'Not approved yet' : 'Not finished') : team.people.length ? (paydays && dueShort(paydays, today)) ?? howMany(team.people.length) : 'Pay a team';
-  const { moves, record, balanceOn, lineOn } = useActivity();
+  const { moves, record, balanceOn, last, lineOn } = useActivity();
   const auth = useAuth();
   const money = useMoney();
   const [receipt, setReceipt] = useState<Move | null>(null);
@@ -176,7 +178,10 @@ export default function Home({ start = null }: { start?: Open }) {
   const reading = MONEY_LIVE && available ? chains.unread.filter(onView) : [];
   const unreadable = MONEY_LIVE && available ? chains.failed.filter((f) => onView(f.chain)) : [];
   const nothingSure = shown < 0.005 && (reading.length > 0 || unreadable.some((f) => !f.counted));
-  const total = available && !nothingSure ? shown : null;
+  // The balance from the last time, with when that was, until this one is in. Only to look at: nothing is paid from it.
+  const unsettled = chains.settled ? reading : reading.length ? reading : OPEN_CHAINS;
+  const before = MONEY_LIVE && !missing ? whileReading(last, { net: net === ALL ? null : net, ready: available, reading: unsettled.map((c) => CHAIN_NETWORK[c]) }) : null;
+  const total = before ? before.usd : available && !nothingSure ? shown : null;
   const notYet = reading.length ? 'Loading' : 'Unavailable';
   const fromLink = canUse && MONEY_LIVE && session.onboarded && open === null ? incoming : null;
   // The real wallet wins: the old read-only pairing never sits in front of it. With the wallet here
@@ -237,7 +242,7 @@ export default function Home({ start = null }: { start?: Open }) {
 
         <View style={{ marginTop: 18 }}>
           <BalanceHero
-            title={`${chosen ? `Private balance on ${net}` : 'Private balance'}${reading.length && total !== null ? ` · ${chainList(reading)} loading` : ''}`}
+            title={`${chosen ? `Private balance on ${net}` : 'Private balance'}${reading.length && total !== null ? ` · ${chainList(reading)} loading` : before && !stale ? ' · updating' : ''}`}
             value={total}
             sealed={sealed}
             heights={heights}
@@ -270,6 +275,12 @@ export default function Home({ start = null }: { start?: Open }) {
                 </T>
               ) : null}
             </Press>
+          ) : before ? (
+            <View style={{ height: 44, justifyContent: 'center' }}>
+              <T size={13} weight="medium" tone="soft">
+                Last balance, {whenSaid(before.at)}
+              </T>
+            </View>
           ) : available && !firstDay ? (
             <UnderBalance sealed={sealed} span={span} onSpan={setSpan} />
           ) : pending ? (

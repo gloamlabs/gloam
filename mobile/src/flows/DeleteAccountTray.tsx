@@ -26,6 +26,7 @@ import { farBuyKey, parseFarBuys } from '@/money/farBuy';
 import { openBridges } from '@/money/openBridges';
 import { keyStore } from '@/money/vault/keyStore';
 import { payrollKeyStore } from '@/money/walletKeyStore';
+import { forgetLastBalance } from '@/money/useLastBalance';
 import { forgetPeople } from '@/people';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
@@ -144,6 +145,7 @@ export function DeleteAccountTray({ onClose }: { onClose: () => void }) {
       await keptCodes.clear(address).catch(() => undefined);
       await keptSeeds.clear(address).catch(() => undefined);
       await forgetPeople(address).catch(() => undefined);
+      await forgetLastBalance(address).catch(() => undefined);
       await payrollKeyStore(address).clear().catch(() => undefined);
       s.forget(address);
     }
