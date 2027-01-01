@@ -135,6 +135,11 @@ export function relayError(data: unknown): { code: string; message: string } {
   };
 }
 
+/** Relay has switched the chain off on its side: no amount and no retry gets a route. */
+export function relayChainOff(data: unknown): boolean {
+  return relayError(data).code === "CHAIN_DISABLED";
+}
+
 /** Codes that say nothing about the amount: the key, a limit, or Relay itself. */
 const NOT_THE_AMOUNT = new Set(["UNAUTHORIZED_QUOTE", "FORBIDDEN", "RATE_LIMITED", "SERVICE_UNAVAILABLE", "UNKNOWN_ERROR"]);
 
