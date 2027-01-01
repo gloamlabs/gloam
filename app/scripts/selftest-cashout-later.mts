@@ -787,6 +787,18 @@ await test("2. a send over its gas limit went nowhere: the job tries again, and 
   assert.deepEqual(await runDueJobs(s2.store, s2.chain.deps), [{ id: late.id, status: "failed" }]);
 });
 
+await test("2. a cash out the relay could not prepare went nowhere: it waits, or fails when it never can go out", async () => {
+  for (const [code, status] of [["stage_slow", "scheduled"], ["stage_failed", "scheduled"], ["stage_missing", "scheduled"], ["note_wait", "scheduled"], ["too_large", "failed"], ["gas_cap", "failed"]] as const) {
+    const j = job();
+    const { store, chain } = await setup(j);
+    chain.failNextSend(() => {
+      throw new SendError("refused", code);
+    });
+    assert.deepEqual(await runDueJobs(store, chain.deps), [{ id: j.id, status }], code);
+    assert.ok(!(await store.get(j.id))?.maybeSent, `${code}: nothing went out`);
+  }
+});
+
 await test("2. stuck 'sending' jobs never crowd a due one out of a run", async () => {
   const stuck = Array.from({ length: 25 }, () => job({ status: "sending", maybeSent: true, sendAfter: T0 - 600_000, updatedAt: T0 - 1_000 }));
   const fresh = job();

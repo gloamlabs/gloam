@@ -7,6 +7,7 @@ import type { Address } from "viem";
 import { useModalFocus } from "@/hooks/useModalFocus";
 import { loadContacts } from "@/lib/contacts";
 import type { PayrollBatch } from "@/lib/payroll";
+import { tagEnds } from "@/lib/tagShort";
 import {
   IMPORT_MAX_ROWS,
   IMPORT_PRESETS,
@@ -50,10 +51,6 @@ function money(v: string): string {
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "·";
-}
-
-function short(tag: string) {
-  return tag.length > 22 ? `${tag.slice(0, 12)}…${tag.slice(-6)}` : tag;
 }
 
 const FROM_LABEL = { file: "from the file", contacts: "from your contacts", "past run": "from a past run", you: "added by you" } as const;
@@ -535,7 +532,7 @@ function PersonRow({
   onAddress: (v: string) => void;
 }) {
   const where = r.address.trim()
-    ? `${short(r.address.trim())}${r.addressFrom ? `, ${FROM_LABEL[r.addressFrom]}` : ""}`
+    ? `${tagEnds(r.address.trim())}${r.addressFrom ? `, ${FROM_LABEL[r.addressFrom]}` : ""}`
     : "Claim link";
   return (
     <li className={`py-2 pl-2 ${out ? "opacity-55" : ""}`}>
@@ -592,7 +589,7 @@ function PersonRow({
               className="gl-chip h-9 text-[12px]"
               title={c.address}
             >
-              {short(c.address)}, {c.from === "contacts" ? `contact ${c.label}` : c.label}
+              {tagEnds(c.address)}, {c.from === "contacts" ? `contact ${c.label}` : c.label}
             </button>
           ))}
         </div>

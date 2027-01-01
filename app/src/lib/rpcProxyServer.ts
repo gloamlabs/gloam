@@ -102,6 +102,16 @@ function namesContracts(filter: unknown): boolean {
 
 const numberedBlock = (v: unknown): bigint | null => (typeof v === "string" && /^0x[0-9a-fA-F]{1,16}$/.test(v) ? BigInt(v) : null);
 
+/** The most wallets one topic may name and still count as narrowed to them. */
+const MAX_TOPIC_WALLETS = 8;
+const TOPIC = /^0x[0-9a-fA-F]{64}$/;
+
+/** Whether a topic names a wallet, or a few. An empty list is a wildcard to a node, so it names none. */
+function namesWallets(topic: unknown): boolean {
+  const all = Array.isArray(topic) ? topic : [topic];
+  return all.length > 0 && all.length <= MAX_TOPIC_WALLETS && all.every((t) => typeof t === "string" && TOPIC.test(t));
+}
+
 /**
  * Why a log read is refused on a network with a logCanary (BNB Chain), or null.
  * There the proxy reads through the server's paid archive RPC, which the relay
@@ -138,7 +148,7 @@ export function bnbLogReadProblem(
     return span === null || span > net.logRange ? { code: -32602, message: `block range too large: maximum block range is ${net.logRange}` } : null;
   }
   const topics = Array.isArray(f.topics) ? f.topics : [];
-  const byWallet = topics.slice(1, 3).some((t) => t !== null && t !== undefined);
+  const byWallet = topics.slice(1, 3).some(namesWallets);
   const most = byWallet ? net.logRange : canary.blocks;
   if (span === null || span > most) return { code: -32602, message: `block range too large: maximum block range is ${most}` };
   return null;

@@ -30,8 +30,9 @@ import {
 } from "@/lib/relay/server";
 
 export const runtime = "nodejs";
-// a send can wait its turn in the relay's queue (lib/relay/inflight) before it goes out
-export const maxDuration = 60;
+// a send can wait its turn in the relay's queue (lib/relay/inflight), and one written in parts
+// first waits up to two minutes for them (lib/relay/server STAGE_RECEIPT_MS), before it goes out
+export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 /** Which networks the relay can submit on right now (no secrets). */

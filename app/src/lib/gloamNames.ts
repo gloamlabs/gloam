@@ -336,6 +336,17 @@ export function nameStillPays(typed: string, fresh: Pick<NameRecord, "tag" | "cl
   return fresh.tag;
 }
 
+/**
+ * A name on this address's P-256 key, and the ML-KEM key it pairs with. `add`: none yet. `other`:
+ * one that isn't this address's, so what is paid to the name can't be opened here. GloamNamesPQ
+ * keeps a record for as long as the P-256 key matches, so a name handed over, or taken after it
+ * lapsed, can carry one its new holder never set. Null when there is nothing to do.
+ */
+export function namePqStep(tag: string, record: Pick<NameRecord, "tag" | "classicTag">): "add" | "other" | null {
+  if (record.tag === tag || record.classicTag !== (classicAddress(tag) ?? tag)) return null;
+  return record.tag === record.classicTag ? "add" : "other";
+}
+
 /** lookupNameRecord with a failed read treated as no record. Never throws. */
 export async function readNameRecord(name: string, read: NameReader): Promise<NameRecord | null> {
   const record = await lookupNameRecord(name, read);

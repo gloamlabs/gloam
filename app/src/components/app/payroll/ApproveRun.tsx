@@ -6,6 +6,7 @@ import type { Hex } from "viem";
 import { useAppAccount } from "@/lib/demo";
 import { signInTo } from "@/lib/embeddedWallet";
 import { getNetwork, NETWORK_KEYS } from "@/lib/networks";
+import { tagEnds } from "@/lib/tagShort";
 import {
   REASON_MAX,
   approvalMessage,
@@ -42,11 +43,10 @@ function turnedDown(e: unknown): boolean {
   return name === "UserRejectedRequestError" || /reject|denied|cancel/i.test(msg);
 }
 
-/** Where a line pays: its Gloam name, a claim link, or the start and end of its Gloam address. */
+/** Where a line pays: a claim link, or its Gloam address, after the name it goes by. The address is what gets signed, whatever the name. */
 function lineTo(l: ApprovalLine): string {
-  if (l.payName) return `@${l.payName}`;
   if (l.kind === "link" || !l.recipient) return "Claim link";
-  return l.recipient.length > 20 ? `${l.recipient.slice(0, 10)}…${l.recipient.slice(-6)}` : l.recipient;
+  return l.payName ? `@${l.payName}, ${tagEnds(l.recipient, 6)}` : tagEnds(l.recipient);
 }
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {

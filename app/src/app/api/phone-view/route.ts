@@ -76,7 +76,7 @@ export async function POST(req: Request) {
       return reply(400);
     if (op === "start") {
       if (
-        !(await hitRateLimit(ip, "phone-start", 8, Date.now(), 86400, { failClosed: true })).allowed ||
+        !(await hitRateLimit(ip, "phone-start", 8, Date.now(), 86400, { failClosed: true, v6Bits: 48 })).allowed ||
         !(await hitRateLimit("all", "phone-global", 200, Date.now(), 86400, { failClosed: true })).allowed
       )
         return reply(429);

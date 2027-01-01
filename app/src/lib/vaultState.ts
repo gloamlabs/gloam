@@ -85,6 +85,8 @@ type State = {
 
 const states = new Map<string, State>();
 const syncing = new Map<string, Promise<State>>();
+/** The newest block a receipt came from, per chain: a read after it must reach it. */
+const landedAt = new Map<number, bigint>();
 const keyOf = (chainId: number, pool: string) => `${chainId}:${pool.toLowerCase()}`;
 
 /** The vault at `pool` on `chainId` as a read of its history needs it, or null for an address that is no Gloam vault the app knows. */
@@ -218,8 +220,10 @@ async function run(client: PublicClient, net: ScanNet, prev: State | null, want:
 
 async function sync(client: PublicClient, net: ScanNet, atLeast?: bigint): Promise<State> {
   const k = keyOf(net.chainId, net.pool!);
+  // What a transaction did shows from its receipt on: a copy from just before it is not fresh.
+  const least = atLeast ?? landedAt.get(net.chainId);
   const ok = (s: State | null | undefined): s is State =>
-    Boolean(s) && (atLeast !== undefined ? s!.toBlock >= atLeast : Date.now() - s!.at < FRESH_MS);
+    Boolean(s) && (atLeast !== undefined || Date.now() - s!.at < FRESH_MS) && (least === undefined || s!.toBlock >= least);
   const running = syncing.get(k);
   if (running) {
     const s = await running;
@@ -232,7 +236,7 @@ async function sync(client: PublicClient, net: ScanNet, atLeast?: bigint): Promi
     s = load(net.chainId, net.pool!);
     if (s) states.set(k, s);
   }
-  const p = run(client, net, s, atLeast)
+  const p = run(client, net, s, least)
     .then((got) => {
       states.set(k, got);
       return got;
@@ -294,6 +298,12 @@ export function withLocalVaultReads(client: PublicClient): PublicClient {
       }
       return (base.readContract as (x: unknown) => Promise<unknown>)(params);
     }) as PublicClient["readContract"],
+    waitForTransactionReceipt: (async (a: Parameters<PublicClient["waitForTransactionReceipt"]>[0]) => {
+      const r = await base.waitForTransactionReceipt(a);
+      const chainId = base.chain?.id;
+      if (chainId !== undefined && r.blockNumber > (landedAt.get(chainId) ?? 0n)) landedAt.set(chainId, r.blockNumber);
+      return r;
+    }) as PublicClient["waitForTransactionReceipt"],
   })) as unknown as PublicClient;
 }
 
@@ -357,6 +367,7 @@ export function guardVaultReads<T extends Transport>(transport: T): T {
 export function resetVaultStateForTest(opts: { keepStorage?: boolean } = {}): void {
   states.clear();
   syncing.clear();
+  landedAt.clear();
   const store = storage();
   if (!store || opts.keepStorage) return;
   for (let i = store.length - 1; i >= 0; i--) {

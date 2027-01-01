@@ -20,7 +20,7 @@
  * this IP read a vault's logs and its board, as any visitor's sync does; they
  * are never told which notes are in the balance.
  */
-import type { Address, Hex, PublicClient } from "viem";
+import { zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { accountShown } from "./accountSlot";
 import { receiveWaitingPayments } from "./autoReceive";
 import { boardReadHere, markBalanceChecked } from "./balanceChecks";
@@ -44,6 +44,8 @@ export type CheckDeps = {
   clientFor: (net: BalanceNetwork) => Pick<PublicClient, "readContract">;
   notesOf: (address: string, scope: NoteScope) => LocalNote[];
   markSpent: (id: string) => void;
+  /** Whether a note the old vault shows spent may have its money at its own move's escrow (lib/vaultMove moveMayHoldMoney). */
+  moveHolds?: (net: BalanceNetwork, note: LocalNote) => Promise<boolean>;
   receive: (net: BalanceNetwork, address: Address) => Promise<unknown>;
   boardRead: (net: BalanceNetwork) => boolean;
   markChecked: (key: string) => void;
@@ -56,6 +58,10 @@ const appDeps: CheckDeps = {
   clientFor: (net) => publicClientFor(net as GloamNetwork),
   notesOf: (address, scope) => loadLocalNotes(address, scope),
   markSpent: (id) => markNoteRecovered(id),
+  moveHolds: async (net, note) => {
+    const [{ appMoveEnv }, { moveMayHoldMoney }] = await Promise.all([import("./vaultMoveApp"), import("./vaultMove")]);
+    return moveMayHoldMoney(appMoveEnv(net as GloamNetwork, zeroAddress), note);
+  },
   receive: (net, address) => receiveWaitingPayments(net as GloamNetwork, address),
   boardRead: (net) => boardReadHere(net),
   markChecked: (key) => void markBalanceChecked(key),
@@ -66,7 +72,8 @@ const appDeps: CheckDeps = {
 /**
  * Asks each vault of `net` about `address`'s notes there at once and marks the
  * spent ones. False when any answer failed to come back (nothing is marked
- * from a failed read).
+ * from a failed read). An old vault's note whose own move has its money at an
+ * escrow is not marked: the move card needs it to finish that move.
  */
 export async function checkSpentOn(net: BalanceNetwork, address: string, deps: CheckDeps = appDeps): Promise<boolean> {
   const client = deps.clientFor(net);
@@ -85,10 +92,15 @@ export async function checkSpentOn(net: BalanceNetwork, address: string, deps: C
           }) as Promise<boolean>
       )
     );
-    answers.forEach((a, i) => {
+    const moved = scope.pool.toLowerCase() !== net.pool?.toLowerCase();
+    for (const [i, a] of answers.entries()) {
+      const note = candidates[i]!;
       if (a.status === "rejected") ok = false;
-      else if (a.value === true) deps.markSpent(candidates[i]!.id);
-    });
+      else if (a.value !== true) continue;
+      // spent by a move whose money waits at its escrow: kept, for the move card to finish
+      else if (moved && deps.moveHolds && (await deps.moveHolds(net, note).catch(() => true))) continue;
+      else deps.markSpent(note.id);
+    }
   }
   return ok;
 }

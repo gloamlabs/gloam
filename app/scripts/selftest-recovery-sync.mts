@@ -122,4 +122,40 @@ await test("a delete that fails leaves recovery on, and it keeps saving", async 
   assert.equal(backups.has(keys.id), false);
 });
 
+await test("a save keeps what another device wrote on a note this browser holds, and takes it in", async () => {
+  const note = { id: "n-marks", chainId: 8453, pool: `0x${"22".repeat(20)}`, asset: `0x${"33".repeat(20)}`, amountWei: "5", commitment: `0x${"0a".repeat(32)}`, secret: `0x${"0b".repeat(32)}`, nullifier: `0x${"0c".repeat(32)}`, createdAt: 1, status: "open", source: "local" } as unknown as LocalNote;
+  const keys = await keysFromSecret("passkey", crypto.getRandomValues(new Uint8Array(32)));
+  const bytes = (s: string) => Uint8Array.from(Buffer.from(s, "base64"));
+  const aes = await crypto.subtle.importKey("raw", bytes(keys.key), "AES-GCM", false, ["encrypt", "decrypt"]);
+  const aad = new TextEncoder().encode(keys.id);
+  const read = async () => {
+    const raw = bytes(backups.get(keys.id)!.c);
+    return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: raw.slice(0, 12), additionalData: aad }, aes, raw.slice(12)))) as { notes: LocalNote[] };
+  };
+  vault.setAllNotes([note]);
+  await connectRecovery(keys, null);
+  // the phone: reads the copy, marks the note, saves it as the next version
+  const p = await read();
+  p.notes[0] = { ...p.notes[0]!, fundsProofAt: 1_767_200_000_000 };
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad }, aes, new TextEncoder().encode(JSON.stringify(p))));
+  backups.set(keys.id, { c: Buffer.concat([iv, sealed]).toString("base64"), n: backups.get(keys.id)!.n + 1, t: Date.now() });
+  await connectRecovery(keys, null);
+  const here = () => vault.getAllNotes().find((n) => n.id === "n-marks")!;
+  assert.equal(here().fundsProofAt, 1_767_200_000_000, "this browser knows a proof of the note is out");
+  vault.setAllNotes([...vault.getAllNotes(), { ...note, id: "n-other", commitment: `0x${"1a".repeat(32)}`, secret: `0x${"1b".repeat(32)}` } as LocalNote]);
+  await backupNow();
+  const after = (await read()).notes;
+  assert.equal(after.length, 2);
+  assert.equal(after.find((n) => n.commitment === note.commitment)!.fundsProofAt, 1_767_200_000_000, "and its save says so too");
+
+  // one that only names the note, without its secret, says nothing about it
+  const { newMarks } = await import("../src/lib/noteMarks");
+  assert.equal(newMarks(note, { ...note, secret: `0x${"ff".repeat(32)}`, fundsProofAt: 5 }), null);
+  assert.equal(newMarks({ ...note, fundsProofAt: 9 }, { ...note, fundsProofAt: 5 }), null, "an older time changes nothing");
+  assert.equal(newMarks(note, { ...note, fundsProofAt: "soon" as unknown as number }), null);
+  await turnOffRecovery({ deleteBackup: true });
+  vault.setAllNotes([]);
+});
+
 console.log(`\nrecovery sync: ${passed} passed`);

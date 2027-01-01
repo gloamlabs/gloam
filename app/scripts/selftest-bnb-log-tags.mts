@@ -67,6 +67,17 @@ for (const address of vaults) {
   ok(refused(call({ address, blockHash: `0x${"ab".repeat(32)}` })) === null, `${what} at one block hash passes`);
 }
 {
+  // a token read over a wallet's range needs a wallet in it: an empty topic is a wildcard to the node
+  const T = `0x${"dd".repeat(32)}`;
+  const wallet = `0x${"0".repeat(24)}${"ab".repeat(20)}`;
+  const range = { fromBlock: hex(134_300_000n), toBlock: hex(134_300_000n + BigInt(bnb.logRange) - 1n) };
+  const token = bnb.logCanary!.address;
+  for (const topics of [[T], [T, null], [T, []], [T, null, []], [T, ""], [T, "0x"], [T, [null]], [T, Array(9).fill(wallet)]])
+    ok((refused(call({ address: token, topics, ...range })) ?? "").includes(`maximum block range is ${bnb.logCanary!.blocks}`), `a token read with topics ${JSON.stringify(topics).slice(0, 60)} names no wallet`);
+  for (const topics of [[T, wallet], [T, null, wallet], [T, [wallet]]])
+    ok(refused(call({ address: token, topics, ...range })) === null, "one that names a wallet passes");
+}
+{
   const base = nets.getNetwork("base-mainnet");
   ok(refused(call({ address: base.pool, fromBlock: "0x0", toBlock: "latest" }, base)) === null, "other networks keep their rules (no logCanary)");
 }

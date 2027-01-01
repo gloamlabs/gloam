@@ -51,6 +51,7 @@ import {
   nameDate,
   nameExpired,
   nameFromClaimInput,
+  namePqStep,
   isBlockedName,
   nameProblem,
   rememberMyName,
@@ -553,6 +554,25 @@ function NameCard({ tag, registry }: { tag: string; registry: `0x${string}` }) {
     });
   }
 
+  /** Take an ML-KEM key that isn't this address's off the name: it pays the address's own P-256 key again. */
+  function clearPqKey(record: NameRecord) {
+    const pq = NAMES_PQ_ADDRESS;
+    if (!pq) return;
+    void run("Updating the name", async () => {
+      setBusy(`Taking the other key off @${record.name}…`);
+      await waitFor(
+        await writeContractAsync({
+          address: pq,
+          abi: gloamNamesPQAbi,
+          functionName: "clearPQKey",
+          args: [record.name],
+          account: address,
+          chainId: GLOAM_NAMES_CHAIN_ID,
+        })
+      );
+    });
+  }
+
   const walletStep = !isConnected ? (
     <p className="mt-2 text-[12.5px] leading-relaxed text-mute">{signInTo("continue")}</p>
   ) : !onRh ? (
@@ -568,8 +588,8 @@ function NameCard({ tag, registry }: { tag: string; registry: `0x${string}` }) {
     const soon = !expired && mine.expires - readAt < NAME_GRACE_SECONDS;
     const elsewhere = mine.classicTag !== classic;
     const holder = address?.toLowerCase() === mine.holder.toLowerCase();
-    // the name pays this key but not yet its post-quantum address (or an older ML-KEM key)
-    const pqStep = Boolean(NAMES_PQ_ADDRESS && pqKey && !elsewhere && !expired && holder && mine.tag !== tag);
+    // the name pays this key but not yet its post-quantum address, or with an ML-KEM key that isn't this address's
+    const pqStep = NAMES_PQ_ADDRESS && !expired && holder ? namePqStep(tag, mine) : null;
     return (
       <>
         {successDialog}
@@ -597,7 +617,9 @@ function NameCard({ tag, registry }: { tag: string; registry: `0x${string}` }) {
           )}
           {pqStep && (
             <p className="mt-2 text-[12.5px] leading-relaxed text-mute">
-              Add your address&apos;s post-quantum key, so payments to @{mine.name} are sealed twice.
+              {pqStep === "add"
+                ? `Add your address's post-quantum key, so payments to @${mine.name} are sealed twice.`
+                : `Payments to @${mine.name} are sealed with a key that isn't this address's, so they can't be opened here. Fix it before you share the name.`}
             </p>
           )}
           {(expired || soon || elsewhere || pqStep) &&
@@ -617,10 +639,10 @@ function NameCard({ tag, registry }: { tag: string; registry: `0x${string}` }) {
                   <button
                     type="button"
                     disabled={Boolean(busy)}
-                    onClick={() => addPqKey(mine)}
+                    onClick={() => (pqKey ? addPqKey(mine) : clearPqKey(mine))}
                     className={expired || soon ? "btn btn-ghost" : "btn btn-ink"}
                   >
-                    {mine.tag === mine.classicTag ? "Add post-quantum key" : "Update post-quantum key"}
+                    {pqStep === "add" ? "Add post-quantum key" : pqKey ? "Use this address's key" : "Remove that key"}
                   </button>
                 )}
               </div>

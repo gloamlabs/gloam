@@ -314,7 +314,7 @@ export async function readSent(lockKey: string): Promise<SentRecord | null> {
 const RECEIPT_POLL_MS = 1_000;
 /**
  * How long the relay looks for a sent transaction's receipt. It runs after the
- * reply, inside the route's 60 s limit: one still landing after this, or a
+ * reply, inside the route's limit: one still landing after this, or a
  * function stopped first, leaves the lock to expire.
  */
 export const RECEIPT_WATCH_MS = 30_000;

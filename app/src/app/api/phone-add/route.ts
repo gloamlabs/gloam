@@ -52,7 +52,7 @@ export async function POST(req: Request) {
     if (op !== "put") return reply(400);
     if (!validEnvelope(envelope)) return reply(400);
     if (
-      !(await hitRateLimit(ip, "phone-add-put", 10, Date.now(), 86400, { failClosed: true })).allowed ||
+      !(await hitRateLimit(ip, "phone-add-put", 10, Date.now(), 86400, { failClosed: true, v6Bits: 48 })).allowed ||
       !(await hitRateLimit("all", "phone-add-global", 500, Date.now(), 86400, { failClosed: true })).allowed
     )
       return reply(429);

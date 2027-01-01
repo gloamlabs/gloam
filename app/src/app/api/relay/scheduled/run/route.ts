@@ -8,7 +8,8 @@ import { jobNetwork, networkForChain, readSpendState, relayGasHigh, sendUnshield
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// a cash out written in parts first waits up to two minutes for them (lib/relay/server STAGE_RECEIPT_MS)
+export const maxDuration = 300;
 
 /** Jobs sealed again under the current key each pass, while an old key is kept. */
 const RESEAL_PER_PASS = 25;
@@ -27,7 +28,7 @@ export async function GET(req: Request) {
   // Without the shared store there is nothing to run: never treat that as "no jobs".
   if (!scheduledStoreReady()) return NextResponse.json({ ok: false, code: "later_off" }, { status: 503 });
   const store = scheduledStore();
-  // every receipt watch ends well inside the function's 60 s, whichever job it follows
+  // every receipt watch ends well inside the function's limit, whichever job it follows
   const watchUntil = Date.now() + 50_000;
   const results = await runDueJobs(store, {
     now: () => Date.now(),
