@@ -575,6 +575,16 @@ export function trackedLive(t: TrackedBridge | null, now: number): boolean {
   return Boolean(t && now - t.startedAt < TRACKED_STALE_MS);
 }
 
+/**
+ * Relay was paused on 1 January 2027, and asks that nothing more is sent to a
+ * deposit address it gave out before then (status.relay.link). None was given
+ * out here while it was off.
+ */
+export const RELAY_ADDRESSES_SINCE = Date.UTC(2027, 0, 1, 16);
+/** An address from before that: never offered again, still watched in case it was paid. */
+export const addressRetired = (t: Pick<TrackedBridge, "mode" | "via" | "startedAt">) =>
+  t.mode === "address" && t.via !== "near" && t.startedAt < RELAY_ADDRESSES_SINCE;
+
 /** The plain words for where Relay returns money that can't be delivered. */
 export function refundPlace(t: Pick<TrackedBridge, "mode" | "send">): string {
   return t.mode === "wallet" ? `your wallet on ${t.send.chain}` : `your ${t.send.chain} address`;

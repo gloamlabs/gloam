@@ -123,7 +123,7 @@ const src = (p: string) => readFileSync(new URL(`../src/${p}`, import.meta.url),
   assert.match(solVault, /id === "shield" && !sol\.demo && allDepositsPaused\(sol\.network !== "mainnet"\) \? <DepositsPausedLead \/>/, "Solana: the same");
   const solBridge = src("components/app/SolanaBridgeIn.tsx");
   assert.match(solBridge, /const closed = paused && flow\.kind === "form";/, "Solana: a transfer on its way keeps its card");
-  assert.match(solBridge, /const showAddress = unpaid && !paused;/, "Solana: an address nobody may have paid is no longer offered");
+  assert.match(solBridge, /const showAddress = unpaid && !paused && !retired;/, "Solana: an address nobody may have paid is no longer offered");
   assert.match(src("components/app/BridgeIn.tsx"), /if \(!swap \|\| !recipient \|\| depositsPaused\(network\)\) return null;/, "the swap into the stablecoin, which goes through the bridge, is hidden");
   assert.match(src("components/app/EmbeddedWalletFlow.tsx"), /\{bridge && !paused && \(/, "a new wallet isn't sent to the bridge");
   n += 14;

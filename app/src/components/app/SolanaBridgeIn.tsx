@@ -45,6 +45,7 @@ import {
   trackPhase,
   trackedFrom,
   trackedKey,
+  addressRetired,
   trackedLive,
   watchingArrivals,
   watchingRelay,
@@ -1586,7 +1587,8 @@ function Tracking({
   // A NEAR Intents address is only offered until its send-by time: after it, a deposit may come back instead.
   const expired = near && phase === "waiting" && !flow.short && now !== null && t.near !== undefined && now > t.near.sendBy;
   const unpaid = t.mode === "address" && phase === "waiting" && !flow.short && !expired;
-  const showAddress = unpaid && !paused;
+  const retired = unpaid && !paused && addressRetired(t);
+  const showAddress = unpaid && !paused && !retired;
   const held = unpaid && paused;
   const link = t.hash ? txLink(t.send.chainId, t.hash) : null;
   return (
@@ -1634,6 +1636,11 @@ function Tracking({
           This deposit address has expired. Don&apos;t send to it. Start over for a new one. If you already sent ZEC, it still shows here as
           it arrives, or goes back to your Zcash address.
         </p>
+      ) : retired ? (
+        <p role="status" className="rounded-xl bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
+          The bridge no longer takes money at the address you were given. Don&apos;t send to it. Start over for a new one. If you already
+          did, the money still shows here if it arrives.
+        </p>
       ) : held ? (
         <p role="status" className="rounded-xl bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
           Deposits are paused for now. Don&apos;t send to the address you were given. If you already did, the money still shows here as
@@ -1642,7 +1649,7 @@ function Tracking({
       ) : null}
 
       {/* An expired address was never paid as far as anyone knows, and a short one wasn't paid what was asked: no "Sent" row for either. */}
-      {!expired && !held && !flow.short && <QuoteRows q={{ ...t, gasUsd: null }} sentRow={!showAddress} returned={phase === "refunded" || phase === "failed"} />}
+      {!expired && !held && !retired && !flow.short && <QuoteRows q={{ ...t, gasUsd: null }} sentRow={!showAddress} returned={phase === "refunded" || phase === "failed"} />}
       {link && (
         <p className="mt-2 text-[13px]">
           <a href={link} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">

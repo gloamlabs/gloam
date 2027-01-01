@@ -582,6 +582,13 @@ const tracked = bridgeIn.trackedFrom(quote, "address", Date.UTC(2026, 10, 23));
   ok(back?.requestId === tracked.requestId && back.depositAddress === tracked.depositAddress && back.receive.assetId === "usdc", "a transfer is kept in the browser and read back after a reload");
   ok(!mem.get(key)!.includes(owner.address) && Object.keys(JSON.parse(mem.get(key)!)).every((k) => k in tracked), "nothing secret is kept, not even the account's address: Relay's id, the address paid to, the quote");
   ok(bridgeIn.trackedLive(back, tracked.startedAt + 60_000) && !bridgeIn.trackedLive(back, tracked.startedAt + bridgeIn.TRACKED_STALE_MS + 1), "an unpaid address stops being offered after a day");
+  // Relay was paused on 1 January 2027, and asked that nothing more is sent to an address from before.
+  const { readFileSync } = await import("node:fs");
+  const from = bridgeIn.RELAY_ADDRESSES_SINCE;
+  ok(bridgeIn.addressRetired({ ...tracked, startedAt: from - 1 }) && !bridgeIn.addressRetired({ ...tracked, startedAt: from }), "an address from before the bridge's pause is never offered again; a new one is");
+  ok(!bridgeIn.addressRetired({ ...tracked, mode: "wallet", startedAt: 1 }) && !bridgeIn.addressRetired({ ...tracked, via: "near", startedAt: 1 }), "one a wallet paid itself, or from NEAR Intents, is not affected");
+  const sheet = readFileSync(new URL("../src/components/app/SolanaBridgeIn.tsx", import.meta.url), "utf8");
+  ok(/const showAddress = unpaid && !paused && !retired;/.test(sheet) && /no longer takes money at the address you were given\. Don&apos;t send to it\./.test(sheet), "the page says so in its place, and keeps watching for money already sent");
   bridgeIn.saveTracked(store, key, null);
   ok(bridgeIn.loadTracked(store, key) === null, "cleared once private or started over");
   store.setItem(key, "{not json");
