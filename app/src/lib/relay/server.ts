@@ -1131,9 +1131,10 @@ function sendersOf(sender: Sender | undefined): string[] {
 /** Ethereum's blocks are slow, so its receipts are watched longer. */
 const RECEIPT_WATCH_DEAR_GAS_MS = 50_000;
 /**
- * A relay request has 60 s (maxDuration), the receipt watch after the reply included. The
- * watch ends this long after the request reached submit(), so a slow request still leaves
- * time for the holds to settle. A watch that ends first leaves its holds counted.
+ * The receipt watch runs after the reply, inside the route's limit (maxDuration). It ends this
+ * long after the request reached submit(), or after a staged send went out (only routes with
+ * 300 s send those), so a slow request still leaves time for the holds to settle. A watch that
+ * ends first leaves its holds counted.
  */
 export const RECEIPT_WATCH_WITHIN_MS = 45_000;
 
@@ -1602,7 +1603,8 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         });
         if (!out) throw new RelayError(RELAY_BUSY_MESSAGE, 503, "busy");
         await noteSent(out.value);
-        followSend(net, out.value, holds, { ...opts, until: opts.watchUntil ?? started + RECEIPT_WATCH_WITHIN_MS, prior: { wei: written.wei, gas: written.gas } });
+        // the parts of a staged send took their own time first: its watch counts from now
+        followSend(net, out.value, holds, { ...opts, until: opts.watchUntil ?? (plan ? Date.now() : started) + RECEIPT_WATCH_WITHIN_MS, prior: { wei: written.wei, gas: written.gas } });
         return out.value;
       } catch (e) {
         if (e instanceof RelayError) throw e;
@@ -2301,11 +2303,13 @@ export async function relayVaultSwap(moved: GloamNetwork, body: Record<string, u
  * was already spent to this claim's escrow (its unshield sent on its own), the same call
  * puts the money back as the claim's refund note.
  */
-export async function relayNameClaim(net: GloamNetwork, body: Record<string, unknown>, sender?: Sender, hooks: SendHooks = {}) {
+export async function relayNameClaim(moved: GloamNetwork, body: Record<string, unknown>, sender?: Sender, hooks: SendHooks = {}) {
   const registrar = NAMES_REGISTRAR_ADDRESS;
-  if (!registrar || net.chainId !== NAME_CLAIM_CHAIN_ID || !net.pool) {
+  if (!registrar || moved.chainId !== NAME_CLAIM_CHAIN_ID || !moved.pool) {
     throw new RelayError("Private name claims are not live on this network.", 400, "no_name_claim");
   }
+  // the registrar is bound to the vault the network had before it moved: that one holds the spend and its refund
+  const net = oldVaultNetwork(moved) ?? moved;
   if (body.registrar != null && asAddress(body.registrar, "registrar").toLowerCase() !== registrar.toLowerCase()) {
     throw new RelayError("That is not the Gloam names registrar.", 400, "name_registrar");
   }
@@ -2329,7 +2333,7 @@ export async function relayNameClaim(net: GloamNetwork, body: Record<string, unk
   const pub = relayPublicClient(net);
   const escrow = nameEscrowAddress(registrar, claimEscrowKey(spend, claim, refund));
   // a refund locks on its escrow, a claim on its nullifier
-  const left = await pub.readContract({ address: net.pool, abi: relayPoolAbi, functionName: "spent", args: [spend.nullifier] });
+  const left = await pub.readContract({ address: net.pool!, abi: relayPoolAbi, functionName: "spent", args: [spend.nullifier] });
   let refunding = false;
   const precheck = async () => {
     const [spent, known] = await Promise.all([

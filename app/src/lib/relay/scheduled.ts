@@ -365,9 +365,16 @@ const REFUSED = new Set([
   "gas_high",
   "gas_most",
   "spend_cap",
+  // a cash out written in parts first: the parts may have gone out, the cash out itself did not
+  "stage_missing",
+  "stage_slow",
+  "stage_failed",
+  "too_large",
+  "gas_cap",
+  "note_wait",
 ]);
 /** Of those, the ones that mean this cash out can never go out as it is. */
-const PERMANENT = new Set(["screened", "asset_policy", "vault_recipient", "bad_request", "network"]);
+const PERMANENT = new Set(["screened", "asset_policy", "vault_recipient", "bad_request", "network", "too_large", "gas_cap"]);
 /** The relay's dry run reverted with these: the call reverts, so it was not sent. */
 const REVERTED = new Set(["InvalidProof", "InvalidAmount", "ZeroAddress", "VerifierNotSet", "DuplicateCommitment", "InsufficientPoolBalance"]);
 /** A dry-run revert that can pass (the vault fills up again): try again later. */

@@ -28,7 +28,7 @@ import type { LocalNote } from "../src/lib/shield";
 import type { MoveEscrowKey, MoveEscrowState, VaultMove } from "@gloamtrade/sdk";
 import type { NotePatch, MoveEnv, MoveItem, MoveStatus } from "../src/lib/vaultMove";
 
-const { moveOne, moveAll, oldVaultNotes, oldVaultBusy, moveTotals, confirmNoteLeaves, MoveSendError } = await import("../src/lib/vaultMove");
+const { moveOne, moveAll, oldVaultNotes, oldVaultBusy, moveTotals, confirmNoteLeaves, moveMayHoldMoney, MoveSendError } = await import("../src/lib/vaultMove");
 let n = 0;
 const ok = (c: unknown, m: string) => {
   assert.ok(c, m);
@@ -123,7 +123,7 @@ function world(notes: LocalNote[], opts: Partial<{
       escrows.push(k);
       return `0x${k.commitment.slice(-40)}` as Address;
     },
-    escrowHolds: async () => opts.escrowHolds ?? false,
+    escrowHolds: async () => (opts.escrowHolds === undefined ? false : opts.escrowHolds),
     ...(opts.state !== undefined
       ? {
           escrowState: async (k: MoveEscrowKey): Promise<MoveEscrowState | null> =>
@@ -331,8 +331,40 @@ const fresh = (w: { store: Map<string, LocalNote> }) => [...w.store.values()].fi
   const r = await moveOne(w.env, a, 50);
   eq(r.status, "failed", "a move that reverted failed");
   ok(r.reason?.includes("Nothing moved"), "and says nothing moved");
-  ok(fresh(w)[0]!.status === "recovered" && !fresh(w)[0]!.sweepPending, "its fresh note can never land: retired");
+  ok(fresh(w)[0]!.status === "open" && fresh(w)[0]!.sweepPending && !fresh(w)[0]!.txHash, "its fresh note is kept, out of the balance: its public proof can still fill the escrow");
   eq(w.store.get("reverted")!.status, "open", "the old note stays");
+  const w2 = world([...w.store.values()]);
+  const again = await moveOne(w2.env, w2.store.get("reverted")!, 50);
+  eq(again.status, "done", "trying again moves it");
+  eq(fresh(w2).filter((n) => n.status === "open" && !n.sweepPending).length, 1, "into one fresh note that counts");
+}
+{
+  // Kensho, 1 Jan 2027: somebody sends the failed move's first half alone, so its money waits at the escrow
+  const a = await oldNote("half", 1_000_000n);
+  const w = world([a], { wait: "reverted" });
+  await moveOne(w.env, a, 50);
+  w.spent.add(a.nullifier!.toLowerCase());
+  const pending = [...w.store.values()];
+
+  const unread = world(pending, { escrowHolds: null });
+  unread.spent.add(a.nullifier!.toLowerCase());
+  const r1 = await moveOne(unread.env, unread.store.get("half")!, 50);
+  eq([r1.status, unread.store.get("half")!.status], ["held", "open"], "an escrow that can't be read writes nothing off");
+  ok(r1.reason?.includes("escrow"), "and says so");
+  eq(await moveMayHoldMoney(unread.env, a), true, "the balance check keeps the note while the escrow is unread");
+
+  const holds = world(pending, { escrowHolds: true });
+  holds.spent.add(a.nullifier!.toLowerCase());
+  eq(await moveMayHoldMoney(holds.env, a), true, "and while the escrow holds its money");
+  const r2 = await moveOne(holds.env, holds.store.get("half")!, 50);
+  eq(r2.status, "done", "the next try finishes that same move");
+  eq(holds.calls.at(-1)!.args[1].commitment.toLowerCase(), fresh(w)[0]!.commitment.toLowerCase(), "into the fresh note it was made for");
+
+  const empty = world(pending, { escrowHolds: false });
+  empty.spent.add(a.nullifier!.toLowerCase());
+  eq(await moveMayHoldMoney(empty.env, a), false, "an empty escrow holds nothing back");
+  const r3 = await moveOne(empty.env, empty.store.get("half")!, 50);
+  eq([r3.status, empty.store.get("half")!.status], ["retired", "recovered"], "and the note is spent for real");
 }
 {
   const a = await oldNote("slow", 1_000_000n);

@@ -169,7 +169,7 @@ export function oldVaultBusy(notes: readonly LocalNote[], net: Pick<GloamNetwork
 }
 
 /** A move of `note` saved here and not settled yet (its fresh note in the new vault). */
-function pendingFreshFor(env: MoveEnv, note: LocalNote): LocalNote[] {
+function pendingFreshFor(env: Pick<MoveEnv, "net" | "notes">, note: LocalNote): LocalNote[] {
   return env
     .notes()
     .filter((n) => n.sweepPending && n.status !== "recovered" && n.sweptFrom?.id === note.id && same(n.pool, env.net.pool));
@@ -190,6 +190,41 @@ export function moveKeyOf(fresh: LocalNote, oldNullifier: Hex, amountIn: bigint,
     amountOut: BigInt(fresh.amountWei),
     ...(fresh.vaultMove ? { exitKey: fresh.vaultMove.exitKey } : {}),
   };
+}
+
+/**
+ * Keeps the fresh note of a move that reverted. Its proof is public by then, and its first
+ * half alone (the old vault's unshield) still pays the move's escrow if somebody sends it:
+ * this note is then the only way to that money. Its hash is over, so the next try starts anew.
+ */
+async function keepReverted(env: Pick<MoveEnv, "update">, fresh: LocalNote): Promise<void> {
+  await env.update(fresh.id, { txHash: undefined });
+}
+
+/** A move's escrow: whether its money waits there, and whether it can land now. Null when it can't be read. */
+async function readEscrow(
+  env: Pick<MoveEnv, "escrowHolds" | "escrowState">,
+  fresh: LocalNote,
+  key: MoveEscrowKey
+): Promise<{ exitable: boolean; finishable: boolean } | null> {
+  if (fresh.vaultMove && env.escrowState) return env.escrowState(key, fresh.vaultMove.router).catch(() => null);
+  const holds = await env.escrowHolds(key).catch(() => null);
+  return holds === null ? null : { exitable: holds, finishable: holds };
+}
+
+/**
+ * Whether an old-vault note the vault shows spent may still have its money at one of its own
+ * moves' escrows: true when one holds it or can't be read. Such a note is not written off,
+ * because moving it again is what finishes that move (moveOne).
+ */
+export async function moveMayHoldMoney(env: Pick<MoveEnv, "net" | "notes" | "escrowHolds" | "escrowState">, note: LocalNote): Promise<boolean> {
+  const nullifier = (note.nullifier && note.nullifier !== "0x" ? note.nullifier : null) as Hex | null;
+  if (!nullifier) return false;
+  for (const fresh of pendingFreshFor(env, note)) {
+    const state = await readEscrow(env, fresh, moveKeyOf(fresh, nullifier, BigInt(note.amountWei), note.asset));
+    if (state === null || state.exitable) return true;
+  }
+  return false;
 }
 
 /** Where `commitment` sits in the new vault's tree, or undefined when it is not there or the tree can't be read. */
@@ -297,7 +332,7 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
           await settleLanded(env, note, fresh, fresh.txHash);
           return end("done", { hash: fresh.txHash, movesWei: fresh.amountWei });
         }
-        if (r === "reverted") await env.update(fresh.id, { status: "recovered", sweepPending: false });
+        if (r === "reverted") await keepReverted(env, fresh);
         // still unknown: a new try is refused by the relay while the first may land, and the
         // old note's spend can land once at most, so whichever lands is the one counted
       }
@@ -307,15 +342,17 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
     if (nullifier && (await env.oldSpent(nullifier))) {
       // Spent by this move's own unshield, sent alone: the money waits at that move's
       // escrow, and only the same new note can take it.
-      for (const fresh of pendingFreshFor(env, note).filter((f) => f.status !== "recovered")) {
+      let unread = false;
+      for (const fresh of pendingFreshFor(env, note)) {
         const key = moveKeyOf(fresh, nullifier, amount, note.asset);
+        const state = await readEscrow(env, fresh, key);
+        if (state === null) {
+          unread = true;
+          continue;
+        }
+        if (!state.exitable) continue;
         if (fresh.vaultMove) {
           // through the router with an exit: finish it when the new vault takes it, else hold it for the exit
-          const state = env.escrowState
-            ? await env.escrowState(key, fresh.vaultMove.router).catch(() => null)
-            : await env.escrowHolds(key).then((h) => (h === null ? null : { exitable: h, finishable: h }));
-          if (state === null) return end("held", { reason: "Could not read this move's escrow. Try again in a minute." });
-          if (!state.exitable) continue;
           const refused = state.finishable ? await env.depositProblem(note.asset, key.amountOut) : null;
           if (state.finishable && !refused) {
             const done = await finishWaiting(env, note, fresh, key, end, onStatus);
@@ -324,9 +361,10 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
           }
           return end("held", { reason: refused ? `${refused} ${MOVE_WAITS_EXIT}` : MOVE_WAITS_EXIT, exitable: fresh.id });
         }
-        if ((await env.escrowHolds(key)) !== true) continue;
         return await finishWaiting(env, note, fresh, key, end, onStatus);
       }
+      // an escrow that can't be read may hold the money: the old note is what leads back to it
+      if (unread) return end("held", { reason: "Could not read this move's escrow. Try again in a minute." });
       await env.update(note.id, { status: "recovered" });
       return end("retired", { reason: RETIRED_SPENT });
     }
@@ -403,7 +441,7 @@ export async function moveOne(env: MoveEnv, note: LocalNote, feeBps: number, onS
       return end("done", { hash, movesWei: fresh.amountWei });
     }
     if (r === "reverted") {
-      await env.update(fresh.id, { status: "recovered", sweepPending: false });
+      await keepReverted(env, fresh);
       return end("failed", { hash, reason: "The move did not go through. Nothing moved. Try again." });
     }
     return end("failed", { hash, reason: "Still landing. Check again in a minute." });
