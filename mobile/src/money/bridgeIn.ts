@@ -299,6 +299,13 @@ export function openFor(o: OpenBridge | null | undefined, wallet: string | null 
   return !o.wallet || (Boolean(wallet) && o.wallet.toLowerCase() === wallet!.toLowerCase());
 }
 
+/**
+ * The bridge was paused on 1 January 2027 and asks that nothing more is sent to an
+ * address it gave out before then. Such an order is still followed, in case it was paid.
+ */
+export const BRIDGE_ADDRESSES_SINCE = Date.UTC(2027, 0, 1, 16);
+export const addressRetired = (o: Pick<OpenBridge, 'at'>) => o.at < BRIDGE_ADDRESSES_SINCE;
+
 /** What is kept, as a list. An app from before kept one order on its own. */
 export function bridgesIn(kept: unknown): OpenBridge[] {
   const list = Array.isArray(kept) ? kept : [kept];

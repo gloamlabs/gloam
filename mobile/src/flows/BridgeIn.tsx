@@ -31,6 +31,7 @@ import { networkNamed } from '@/data/networks';
 import { bridgeStages, followBridge, stopFollowingBridge } from '@/live/followBridge';
 import {
   ADDRESS_NAME,
+  addressRetired,
   amountProblem,
   arrivesIn,
   bridgeFees,
@@ -499,9 +500,11 @@ function Tracking({
       }>
       <OnItsWay logo={logo} from={`${what} from ${order.from}`} stages={stages} at={at}>
         <T size={13} tone="soft" style={{ marginTop: 20, marginBottom: 8 }}>
-          {`Send ${what} on ${order.from} to this address, if you haven't yet.`}
+          {addressRetired(order)
+            ? `Don't send to the address you were given: the bridge no longer takes money there. Cancel this one and start again. If you already sent it, it shows here if it arrives.`
+            : `Send ${what} on ${order.from} to this address, if you haven't yet.`}
         </T>
-        <CopyLine text={order.depositAddress} spoken="Copy the deposit address" />
+        {addressRetired(order) ? null : <CopyLine text={order.depositAddress} spoken="Copy the deposit address" />}
       </OnItsWay>
     </Tray>
   );

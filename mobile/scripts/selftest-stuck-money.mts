@@ -27,7 +27,7 @@ const { createNoteStore, combineNotes, markNote } = await import('../src/money/v
 const { keysFromSecret, openBackup } = await import('../src/money/recovery');
 const { sealBackup } = await import('../src/money/backupWrite');
 const { moneyInMoves, NOT_IN } = await import('../src/money/history');
-const { bridgeRow, bridgesIn, openFor, withBridge, OPEN_BRIDGE_TTL_MS } = await import('../src/money/bridgeIn');
+const { BRIDGE_ADDRESSES_SINCE, addressRetired, bridgeRow, bridgesIn, openFor, withBridge, OPEN_BRIDGE_TTL_MS } = await import('../src/money/bridgeIn');
 type DepositPlan = import('../src/money/deposit').DepositPlan;
 type OpenBridge = import('../src/money/bridgeIn').OpenBridge;
 
@@ -147,6 +147,9 @@ const order = (id: string, over: Partial<OpenBridge> = {}): OpenBridge => ({ req
   assert.equal(bridgeRow(gone, null), null);
   assert.equal(bridgeRow(gone, 'waiting'), null);
   assert.ok(bridgeRow(gone, 'moving') && bridgeRow(gone, 'done') && bridgeRow(gone, 'refunded'), 'late money brings it back');
+  // The bridge was paused on 1 January 2027: an address from before is not offered, its order is still followed.
+  assert.ok(addressRetired(order('a', { at: BRIDGE_ADDRESSES_SINCE - 1 })) && !addressRetired(order('a', { at: BRIDGE_ADDRESSES_SINCE })));
+  assert.equal(bridgeRow(order('a', { at: BRIDGE_ADDRESSES_SINCE - 1 }), 'moving')?.title, 'On its way from Robinhood Chain');
   ok('an unpaid order never says "on its way"; one let go of comes back only if money does');
 }
 {
