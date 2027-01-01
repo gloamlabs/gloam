@@ -51,10 +51,12 @@ import {
   solanaSendTargetProblem,
 } from "@/lib/solanaRings/publicSend";
 import { WATCH_MS, addScreen, nothingToAdd } from "@/lib/firstDeposit";
+import { allDepositsPaused } from "@/lib/depositsPause";
 import { countAdd } from "@/lib/funnel";
 import { ADD_FIRST, addAssetHref, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { SOLANA_VAULT_ACTIONS } from "@/lib/solanaRings/vaultActions";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
+import { DepositsPausedLead, DepositsPausedNote } from "./DepositsPausedNote";
 import { MoneyLanded, WalletAddressToFund } from "./FirstDeposit";
 import { SuccessModal } from "./SuccessModal";
 import { PayReasonAsk } from "./PayReasonAsk";
@@ -247,7 +249,8 @@ export function SolanaVaultPanel({ id, onReceive }: { id: VaultActionId; onRecei
   if (id === "send") return sol.main ? <SolanaSendView /> : <SolanaGate />;
   // Reopening a kept account: the form shows at once and its balance fills in (the button waits).
   const opening = !sol.address && sol.restoring && Boolean(sol.main);
-  if (!sol.address && !opening) return <SolanaGate lead={claim && id === "receive" ? <ClaimWaiting body={claim} /> : undefined} />;
+  const pausedLead = id === "shield" && !sol.demo && allDepositsPaused(sol.network !== "mainnet") ? <DepositsPausedLead /> : undefined;
+  if (!sol.address && !opening) return <SolanaGate lead={claim && id === "receive" ? <ClaimWaiting body={claim} /> : pausedLead} />;
   if (!sol.address && id === "receive") return <SolanaGate />;
   if (id === "shield") return <SolanaAddView />;
   if (id === "pay") return <SolanaSpendView kind="pay" onReceive={onReceive} />;
@@ -328,7 +331,11 @@ export function SolanaAddView() {
   const problem = amountProblem(amount, asset, inWallet);
   const value = parseSolAmount(amount, asset.decimals);
   const working = sol.task?.kind === "add";
-  const stop = !sol.address
+  // Deposits paused from the app (lib/depositsPause); a demo runs as before.
+  const paused = !sol.demo && allDepositsPaused(sol.network !== "mainnet");
+  const stop = paused
+    ? "Deposits are paused"
+    : !sol.address
     ? "Opening your account"
     : sol.ready[asset.id] === false
       ? `${asset.symbol} is not set up on Gloam yet`
@@ -345,7 +352,7 @@ export function SolanaAddView() {
   const walletEmpty = sol.walletBalances !== null && nothingToAdd({ listRead: true, tokens: assets.map((a) => sol.walletBalances![a.id]), native: null });
   const testnet = sol.network !== "mainnet";
   // An empty wallet: its own address to send money to, watched while the page is on screen, as on EVM (ShieldView).
-  const screen = addScreen({ ready: Boolean(sol.address && sol.main) && !working, nothing: walletEmpty, testnet, paused: false, demo: sol.demo });
+  const screen = addScreen({ ready: Boolean(sol.address && sol.main) && !working, nothing: walletEmpty, testnet, paused, demo: sol.demo });
   // the wallet this visit saw empty: another one with money in it is not money that landed
   const wallet = sol.main?.account.address ?? null;
   const [waitingFor, setWaitingFor] = useState<string | null>(null);
@@ -397,6 +404,7 @@ export function SolanaAddView() {
       <section className="gl-card min-w-0 p-5 sm:p-7">
         {/* titled by the page, and the form says from where to where itself, as on EVM */}
         <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
+        {paused && <DepositsPausedNote />}
 
         {waiting && landed?.id === asset.id && !working && <MoneyLanded symbol={asset.symbol} />}
 
@@ -479,8 +487,8 @@ export function SolanaAddView() {
               Nothing to add yet. Send {listOr(assets.map((a) => a.symbol))} to {shortSol(sol.main?.account.address ?? "")} first.
             </p>
           )}
-          {feePayer === "relay" && <p className="mt-3 text-center text-[12.5px] leading-relaxed text-mute">Gloam pays the network fee. The deposit shows it came through Gloam.</p>}
-          {feePayer === "needs_sol" && !walletEmpty && inWallet !== 0n && !working && (
+          {feePayer === "relay" && !paused && <p className="mt-3 text-center text-[12.5px] leading-relaxed text-mute">Gloam pays the network fee. The deposit shows it came through Gloam.</p>}
+          {feePayer === "needs_sol" && !paused && !walletEmpty && inWallet !== 0n && !working && (
             <p className="mt-3 rounded-[16px] bg-surface px-4 py-3 text-[13.5px] leading-relaxed text-soft">Your wallet needs a little SOL for the network fee.</p>
           )}
         </div>
@@ -519,7 +527,15 @@ export function SolanaFromAnotherChain() {
   const sol = useSolana();
   const onPrivate = useShowPrivate();
   if (!sol?.session || !solanaBridgeVisible(sol.network)) return null;
-  return <SolanaBridgeIn session={sol.session} ready={sol.ready} relayFunded={sol.relay?.funded !== false} onPrivate={onPrivate} />;
+  return (
+    <SolanaBridgeIn
+      session={sol.session}
+      ready={sol.ready}
+      relayFunded={sol.relay?.funded !== false}
+      paused={allDepositsPaused(sol.network !== "mainnet")}
+      onPrivate={onPrivate}
+    />
+  );
 }
 
 /**

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { isStarknetAccountValue, starknetCctp } from "@/lib/starknetPrivacy/cctp";
@@ -57,6 +58,8 @@ export async function POST(req: Request) {
     const b = await solanaBalances(owner);
     return NextResponse.json({ ok: true, usdc: b.usdc?.toString() ?? null, sol: b.sol?.toString() ?? null }, { headers: NO_STORE });
   }
+  // Deposits paused (lib/depositsPause): no new burn is built; GET still follows one already sent.
+  if (allDepositsPaused(serverConfig().network !== "mainnet")) return refuse(409, DEPOSITS_PAUSED_MESSAGE);
   const rate = await hitRateLimit(clientIp(req), "sn-cctp-solana", 12);
   if (!rate.allowed) return refuse(429, "Too many tries. Wait a minute.");
   const amount = typeof body?.amount === "string" ? wholeToBase(body.amount, 6) : null;

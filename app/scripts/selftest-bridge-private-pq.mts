@@ -178,6 +178,8 @@ await test("a post-quantum quote may take Relay up to 50 s, inside the route's o
 });
 
 // ---------------------------------------------------------------- the route
+// The route as it is while deposits are open; selftest-deposits-pause checks it paused.
+(await import(`${APP}/src/lib/depositsPause.ts`)).DEPOSIT_PAUSE.all = false;
 const proute = await import(`${APP}/src/app/api/bridge/private/route.ts`);
 const POOL_ABI = parseAbi([
   "function approve(address spender, uint256 amount) returns (bool)",

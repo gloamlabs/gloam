@@ -33,6 +33,8 @@ const { SwapQuoteError, quoteSwapServer } = await import("../src/lib/swapQuote")
 const { readSwapLink, swapsOn } = await import("../src/lib/swapLink");
 const { vaultAssets } = await import("../src/app/api/v1/_lib/vaults");
 const { callTool } = await import("../src/lib/mcpRemote/tools");
+// What a deposit plan says while deposits are open; selftest-deposits-pause checks it paused.
+(await import("../src/lib/depositsPause")).DEPOSIT_PAUSE.all = false;
 const sdk = await import("@gloamtrade/sdk");
 
 let passed = 0;

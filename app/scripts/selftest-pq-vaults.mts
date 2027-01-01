@@ -33,7 +33,7 @@ process.env.NEXT_PUBLIC_PQ_VAULTS_DEV = JSON.stringify({
 
 const pq = await import("../src/lib/pqVaults");
 const nets = await import("../src/lib/networks");
-const { depositsPaused, DEPOSITS_PAUSED_MESSAGE } = await import("../src/lib/depositsPause");
+const { DEPOSIT_PAUSE, depositsPaused, DEPOSITS_PAUSED_MESSAGE } = await import("../src/lib/depositsPause");
 const { callTool } = await import("../src/lib/mcpRemote/tools");
 const { vaultSwapRouter, swapRouterFor } = await import("../src/lib/vaultSwap");
 const { gasFor, nativeGasReserve, nativeDepositGas, NATIVE_GAS_FLOOR, PQ_DEPOSIT_GAS, SHIELD_BOUND_GAS_LIMIT } = await import("../src/lib/shield");
@@ -110,6 +110,9 @@ ok(all.filter((x) => !x.legacyVault).every((x) => x.proofSystem === "groth16" &&
 
 // ------------------------------------------------------------------ deposits
 const mainnets = all.filter((x) => !x.testnet);
+DEPOSIT_PAUSE.all = true;
+ok(mainnets.every((x) => depositsPaused(x)), "the pause on every deposit covers a moved mainnet too");
+DEPOSIT_PAUSE.all = false;
 eq(depositsPaused(rh), false, "deposits reopen on the moved mainnet");
 ok(mainnets.every((x) => depositsPaused(x) === !x.legacyVault), "a mainnet takes deposits again exactly when it has moved");
 eq(depositsPaused({ testnet: false, proofSystem: "groth16" }), true, "a mainnet still on its old vault stays paused");

@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { formatUnits, isAddress, parseUnits } from "viem";
 import { getAddressEncoder, type Address } from "@solana/kit";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { displayAmountNumber } from "@/lib/amountShort";
 import {
@@ -89,6 +90,8 @@ export async function POST(req: Request) {
   if (!SOLANA_RINGS_ENABLED || !SOLANA_BRIDGE_IN_ENABLED) return fail(404, "Bringing money over to Solana isn't on here.");
   // A private account has the same address on every network: never send mainnet money to a devnet build's account.
   if (SOLANA_RINGS_NETWORK !== "mainnet") return fail(400, "Bringing money in only works on Solana mainnet.");
+  // Deposits paused (lib/depositsPause): no new transfer is quoted; one on its way is followed at /api/bridge/status.
+  if (allDepositsPaused(false)) return fail(409, DEPOSITS_PAUSED_MESSAGE);
 
   let parsed: unknown;
   try {

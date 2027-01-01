@@ -18,11 +18,13 @@
  */
 import { CashOutAddresses } from "./CashOutAddresses";
 import Link from "next/link";
+import { DepositsPausedLead, DepositsPausedNote } from "./DepositsPausedNote";
 import { ExtensionFunding } from "./StarknetExtensions";
 import { useCallback, useEffect, useState } from "react";
 import { nextUnread, privateNote } from "@/lib/balanceWords";
 import { STARKNET_NETWORK, listedToken, sameStarknetAddress, starknetConfig, starknetExplorerTx as explorerTx, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import { STARKNET_VAULT_ACTIONS } from "@/lib/starknetPrivacy/vaultActions";
+import { allDepositsPaused } from "@/lib/depositsPause";
 import { countAdd } from "@/lib/funnel";
 import { ADD_FIRST, type VaultActionId, type VaultActionInfo } from "@/lib/vaultHub";
 import { ActionTile, BalancePane, QuickRow, type Holding } from "./VaultHome";
@@ -191,7 +193,7 @@ export function StarknetVaultPanel({ id, onReceive }: { id: VaultActionId; onRec
   if (!sn) return null;
   if (!sn.address || !sn.token) {
     const lead =
-      id === "receive" && link ? <StarknetClaimLead claim={link.claim ?? link.locked} token={sn.token} /> : id === "pay" && request?.request ? <StarknetRequestLead request={request.request} token={sn.token} /> : undefined;
+      id === "receive" && link ? <StarknetClaimLead claim={link.claim ?? link.locked} token={sn.token} /> : id === "pay" && request?.request ? <StarknetRequestLead request={request.request} token={sn.token} /> : id === "shield" && allDepositsPaused(STARKNET_NETWORK !== "mainnet") ? <DepositsPausedLead /> : undefined;
     return <StarknetGate lead={lead} />;
   }
   if (id === "shield") return <StarknetAddView token={sn.token} />;
@@ -291,12 +293,17 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
   useEffect(() => {
     if (cameEmpty && !added) countAdd("add_empty", testnet);
   }, [cameEmpty, added, testnet]);
-  const stop = !sn.relay?.funded ? "Paused for a moment" : !amount.trim() || !value ? "Enter an amount" : (problem ?? tooSmall ?? tooBig);
+  // Deposits paused from the app (lib/depositsPause): one already on its way is still finished here.
+  const paused = allDepositsPaused(testnet);
+  const stop = paused ? "Deposits are paused" : !sn.relay?.funded ? "Paused for a moment" : !amount.trim() || !value ? "Enter an amount" : (problem ?? tooSmall ?? tooBig);
 
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+    <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-6 ${paused ? "" : "lg:grid-cols-[minmax(0,1fr)_340px]"}`}>
       <section className="gl-card p-5 sm:p-7">
         <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
+        {paused ? (
+          <DepositsPausedNote />
+        ) : (
         <p className="mt-1.5 max-w-[56ch] text-[14px] leading-relaxed text-mute">
           {relaySource
             ? `Bring ${relaySource.tokens.map((t) => t.symbol).join(" or ")} in from ${relaySource.name} as ${token.symbol} and add it to your private balance. The transfers and the add show your Starknet account and the amount.`
@@ -304,12 +311,13 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
               ? `Bring ${token.symbol} in from ${fromName} and add it to your private balance. The transfer and the add show your Starknet account and the amount.`
               : `Move ${token.symbol} that sits on your Starknet account into your private balance. Adding shows your account and the amount.`}
         </p>
+        )}
         {sn.pendingBringIns.length > 0 && (
           <div className="mt-5">
             <StarknetBringInPending token={token} />
           </div>
         )}
-        {sources.length > 0 && (
+        {sources.length > 0 && !paused && (
           <div className="mt-5">
             <StarknetAddFromPicker value={source?.chainId ?? relaySource?.chainId ?? "account"} onChange={setFrom} sources={sources} relaySources={relaySources} disabled={busy} />
           </div>
@@ -337,7 +345,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
           </div>
         ) : (
           <>
-            <div className={sources.length > 0 ? "mt-3" : "mt-5"}>
+            <div className={sources.length > 0 && !paused ? "mt-3" : "mt-5"}>
               <StarknetAmountCard
                 id="sn-add-amount"
                 label="Add"
@@ -350,7 +358,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
                 disabled={working}
               />
             </div>
-            {isFree ? (
+            {paused ? null : isFree ? (
               <div className="mt-3">
                 <p className="text-[13px] text-mute">Gloam&apos;s fee: Free</p>
                 <p className="mt-1 text-[13px] text-sealed">Your first private deposit on {STARKNET_NAME} is on us.</p>
@@ -365,7 +373,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
                 )}
               </>
             )}
-            {!sn.relay?.funded && <RelayPaused />}
+            {!sn.relay?.funded && !paused && <RelayPaused />}
             <StarknetActionButton
               kind="add"
               label="Add privately"
@@ -389,6 +397,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
           </>
         )}
       </section>
+      {!paused && (
       <aside className="gl-card p-5 sm:p-6">
         <h3 className="text-[15px] text-foreground">Fund your Starknet account</h3>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-mute">
@@ -405,6 +414,7 @@ function StarknetAddView({ token }: { token: StarknetToken }) {
             : "Bringing money in from other networks is coming."}
         </p>
       </aside>
+      )}
       {modal}
     </div>
   );

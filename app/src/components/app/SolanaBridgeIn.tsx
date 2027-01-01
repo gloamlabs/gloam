@@ -352,6 +352,7 @@ export function SolanaBridgeIn({
   session,
   ready = {},
   relayFunded = true,
+  paused = false,
   onPrivate,
   deps: override,
 }: {
@@ -359,6 +360,8 @@ export function SolanaBridgeIn({
   /** Which assets are set up on Gloam (client assetsReady). */
   ready?: Record<string, boolean>;
   relayFunded?: boolean;
+  /** Deposits are paused (lib/depositsPause): no new transfer starts here. One on its way, and money that arrived, go on as usual. */
+  paused?: boolean;
   onPrivate?: () => void;
   deps?: Partial<SolanaBridgeDeps>;
 }) {
@@ -510,10 +513,13 @@ export function SolanaBridgeIn({
   const sources = useMemo(() => solanaBridgeSources(), []);
   const featured = FEATURED.filter((id) => sources.some((c) => c.id === id));
   const phase = flow.kind === "track" ? trackPhase(flow) : null;
+  // Paused, and nothing of this account's is on its way: only what already arrived shows.
+  const closed = paused && flow.kind === "form";
 
   return (
     <div className="grid gap-4">
       <ArrivalsNotice list={others} network={session.network} busy={notice.busy} errors={notice.errors} onMake={(a) => void notice.make(a)} />
+      {!closed && (
       <div className="gl-card p-5 sm:p-7">
         <p className="text-[13px] text-mute">Money on another chain?</p>
         <div className="mt-3 flex items-center">
@@ -573,8 +579,10 @@ export function SolanaBridgeIn({
           </>
         )}
       </div>
+      )}
       <BridgeSheet
-        open={open}
+        open={open && !closed}
+        paused={paused}
         account={session}
         flow={flow}
         dispatch={dispatch}
@@ -792,6 +800,7 @@ function txLink(chainId: number, hash: string): string | null {
 
 function BridgeSheet({
   open,
+  paused,
   account,
   flow,
   dispatch,
@@ -809,6 +818,7 @@ function BridgeSheet({
   onClose,
 }: {
   open: boolean;
+  paused: boolean;
   account: Account;
   flow: Flow;
   dispatch: React.Dispatch<Parameters<typeof flowReducer>[1]>;
@@ -1390,7 +1400,7 @@ function BridgeSheet({
             )}
 
             {!picking && flow.kind === "track" && (
-              <Tracking flow={flow} copied={copied} onCopy={(a) => void copy(a)} onRetry={onRetry} onReset={() => dispatch({ type: "reset" })} />
+              <Tracking flow={flow} paused={paused} copied={copied} onCopy={(a) => void copy(a)} onRetry={onRetry} onReset={() => dispatch({ type: "reset" })} />
             )}
           </>
         )}
@@ -1555,12 +1565,15 @@ function ZcashForm({
 
 function Tracking({
   flow,
+  paused,
   copied,
   onCopy,
   onRetry,
   onReset,
 }: {
   flow: Extract<Flow, { kind: "track" }>;
+  /** Deposits are paused: an address that may not be paid yet is no longer offered. */
+  paused: boolean;
   copied: boolean;
   onCopy: (address: string) => void;
   onRetry: () => void;
@@ -1572,7 +1585,9 @@ function Tracking({
   const near = t.via === "near";
   // A NEAR Intents address is only offered until its send-by time: after it, a deposit may come back instead.
   const expired = near && phase === "waiting" && !flow.short && now !== null && t.near !== undefined && now > t.near.sendBy;
-  const showAddress = t.mode === "address" && phase === "waiting" && !flow.short && !expired;
+  const unpaid = t.mode === "address" && phase === "waiting" && !flow.short && !expired;
+  const showAddress = unpaid && !paused;
+  const held = unpaid && paused;
   const link = t.hash ? txLink(t.send.chainId, t.hash) : null;
   return (
     <div className="mt-5" aria-live="polite">
@@ -1619,10 +1634,15 @@ function Tracking({
           This deposit address has expired. Don&apos;t send to it. Start over for a new one. If you already sent ZEC, it still shows here as
           it arrives, or goes back to your Zcash address.
         </p>
+      ) : held ? (
+        <p role="status" className="rounded-xl bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
+          Deposits are paused for now. Don&apos;t send to the address you were given. If you already did, the money still shows here as
+          it arrives.
+        </p>
       ) : null}
 
       {/* An expired address was never paid as far as anyone knows, and a short one wasn't paid what was asked: no "Sent" row for either. */}
-      {!expired && !flow.short && <QuoteRows q={{ ...t, gasUsd: null }} sentRow={!showAddress} returned={phase === "refunded" || phase === "failed"} />}
+      {!expired && !held && !flow.short && <QuoteRows q={{ ...t, gasUsd: null }} sentRow={!showAddress} returned={phase === "refunded" || phase === "failed"} />}
       {link && (
         <p className="mt-2 text-[13px]">
           <a href={link} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">

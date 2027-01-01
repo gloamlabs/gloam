@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseUnits } from "viem";
 import { getAddressEncoder, type Address } from "@solana/kit";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { SOLANA_BRIDGE_IN_ENABLED } from "@/lib/solanaRings/bridgeIn";
 import { SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ZEC_DECIMALS } from "@/lib/solanaRings/config";
@@ -74,6 +75,8 @@ export async function POST(req: Request) {
   if (!on()) return fail(404, "Bringing ZEC over from Zcash isn't on here.");
   // A private account has the same address on every network: never send mainnet money to a devnet build's account.
   if (SOLANA_RINGS_NETWORK !== "mainnet") return fail(400, "Bringing money in only works on Solana mainnet.");
+  // Deposits paused (lib/depositsPause): no new transfer is quoted; GET still follows one on its way.
+  if (allDepositsPaused(false)) return fail(409, DEPOSITS_PAUSED_MESSAGE);
 
   let parsed: unknown;
   try {
