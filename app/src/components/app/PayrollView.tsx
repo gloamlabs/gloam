@@ -34,6 +34,7 @@ import { useLocalShieldNotes } from "@/hooks/useLocalShieldNotes";
 import { useShieldTree } from "@/hooks/useShieldTree";
 import { getRhPublicClient, publicClientFor } from "@/lib/rhClient";
 import { stageWalletSpend } from "@/lib/stagedWallet";
+import { tagEnds } from "@/lib/tagShort";
 import { track } from "@/lib/track";
 import { countPerson } from "@/lib/people";
 import { addableTokensFor, isNativeAddable, nativeTokenFor } from "@/lib/tokens";
@@ -129,10 +130,6 @@ const STEP_INDEX: Partial<Record<PayrollRowStatus, number>> = {
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "·";
-}
-
-function short(tag: string) {
-  return tag.length > 22 ? `${tag.slice(0, 12)}…${tag.slice(-6)}` : tag;
 }
 
 function people(n: number) {
@@ -1752,8 +1749,8 @@ export function PayrollView() {
                                   : "No name, no amount."
                                 : r.kind === "gloam"
                                   ? r.payName
-                                    ? `@${r.payName}, Gloam address ${short(r.recipient)}`
-                                    : `Gloam address ${short(r.recipient)}`
+                                    ? `@${r.payName}, Gloam address ${tagEnds(r.recipient)}`
+                                    : `Gloam address ${tagEnds(r.recipient)}`
                                   : "Claim link, you share it after the run"}
                           </p>
                           {!pub && !r.error && r.note && (

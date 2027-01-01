@@ -7,6 +7,7 @@ import { Mark } from "@/components/Logo";
 import { shortAddress } from "@/lib/chain";
 import { formatAssetAmount } from "@/lib/shield";
 import type { PayrollBatch } from "@/lib/payroll";
+import { tagEnds } from "@/lib/tagShort";
 
 /**
  * A Gloam invoice for a finished payroll run: who was paid, how much, and how
@@ -177,7 +178,7 @@ export function PayrollInvoice({
                         {r.kind === "gloam" ? (
                           <>
                             Gloam address
-                            <span className="tnum block text-[12px] text-mute">{shortTag(r.recipient)}</span>
+                            <span className="tnum block text-[12px] text-mute">{tagEnds(r.recipient)}</span>
                           </>
                         ) : (
                           <>
@@ -265,8 +266,4 @@ function invoiceNumber(b: PayrollBatch) {
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
   const tail = b.id.replace(/[^a-zA-Z0-9]/g, "").slice(-4).toUpperCase();
   return `INV-${ymd}-${tail}`;
-}
-
-function shortTag(tag: string) {
-  return tag.length > 24 ? `${tag.slice(0, 13)}…${tag.slice(-5)}` : tag;
 }

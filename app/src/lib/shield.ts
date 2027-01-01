@@ -7,6 +7,7 @@ import { formatUnits, parseUnits, zeroAddress, type Address, type Hex, type Publ
 import { knownTokens } from "./tokens";
 import { getActiveNetwork, type GloamNetwork } from "./networks";
 import { makeBoundNote } from "./note";
+import { newMarks } from "./noteMarks";
 import { readAmountText } from "./amountText";
 import { displayAmount } from "./amountShort";
 import { dataKeyLocked, getAllNotes, noteOwnerProblem, setAllNotes, syncFromDisk, unlockNoteVault } from "./noteVault";
@@ -1328,6 +1329,8 @@ export async function importNotesBackup(
   await readStoreNow();
   const owner = (address as Address | undefined) ?? undefined;
   const here = new Set<string>();
+  // what another device wrote on notes already here (lib/noteMarks)
+  const marks = new Map<string, Partial<LocalNote>>();
   const candidates: LocalNote[] = [];
   const localByCommitment = new Map<string, LocalNote>();
   for (const m of getAllNotes()) {
@@ -1345,6 +1348,8 @@ export async function importNotesBackup(
     if (local) {
       // the file holds this note's secret too: the same note, shown under the wallet restoring it
       if (local.secret.toLowerCase() === n.secret.toLowerCase()) here.add(local.id);
+      const more = newMarks(local, n);
+      if (more) marks.set(local.id, { ...marks.get(local.id), ...more });
     } else {
       candidates.push(n);
     }
@@ -1400,6 +1405,7 @@ export async function importNotesBackup(
       setAllNotes(getAllNotes().map((m) => (here.has(m.id) && m.from && m.from.toLowerCase() !== lower ? { ...m, from: owner } : m)))
     );
   }
+  if (marks.size) writes.push(setAllNotes(getAllNotes().map((m) => (marks.has(m.id) ? { ...m, ...marks.get(m.id) } : m))));
   await Promise.all(writes);
   return { ok: true, count: added.length - moved - unseen, kept: here.size, moved, movedClaims, unseen, skipped };
 }

@@ -39,6 +39,7 @@ import { PROMPT_DID_NOT_OPEN } from "./passkey";
 import type { PayrollBatch } from "./payroll";
 import { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } from "./payrollStore";
 import { RECEIVE_IDENTITY_EVENT, exportReceiveKeys, importReceiveKeys, receiveKeyIds } from "./receiveTag";
+import { newMarks } from "./noteMarks";
 import { NEWER_KEY, VERSION1_SAVES_UNTIL } from "./recoveryEnd";
 import { ADDRESSES_SAVED_EVENT, addressesForBackup, restoreAddresses, type SavedAddress } from "./savedAddresses";
 import type { SentLink } from "./sentLinks";
@@ -649,21 +650,26 @@ async function open(keys: RecoveryKeys, blob: string): Promise<Payload> {
 }
 
 /**
- * Adds restored notes this browser doesn't have yet. With `owner`, restored
- * notes are shown under that wallet (the one signed in now). Returns how many
- * were added.
+ * Adds restored notes this browser doesn't have yet, and to those it has the marks another
+ * device left on them (lib/noteMarks). With `owner`, restored notes are shown under that
+ * wallet (the one signed in now). Returns how many were added.
  */
 function mergeNotes(restored: LocalNote[], owner?: string | null): number {
   const local = getAllNotes();
   const ids = new Set(local.map((n) => n.id));
   const commitments = new Set(local.map((n) => `${n.chainId}:${n.commitment.toLowerCase()}`));
   const added: LocalNote[] = [];
+  const marks = new Map<string, Partial<LocalNote>>();
   for (const n of restored) {
+    for (const m of n?.commitment ? local.filter((l) => l.commitment && noteKey(l) === noteKey(n)) : []) {
+      const more = newMarks(m, n);
+      if (more) marks.set(m.id, { ...marks.get(m.id), ...more });
+    }
     if (!restorable(n)) continue;
     if (ids.has(n.id) || commitments.has(noteKey(n))) continue;
     added.push({ ...n, from: owner ? (owner as Address) : n.from, status: "open", source: "local" });
   }
-  if (added.length) setAllNotes([...added, ...local]);
+  if (added.length || marks.size) setAllNotes([...added, ...local.map((n) => (marks.has(n.id) ? { ...n, ...marks.get(n.id) } : n))]);
   return added.length;
 }
 

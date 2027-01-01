@@ -424,6 +424,7 @@ jobs:
           NEXT_PUBLIC_SOLANA_CLAIM_LINKS=1 ../mcp/node_modules/.bin/tsx scripts/selftest-solana-payroll.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-csv.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-payroll-approvals.mts
+          ../mcp/node_modules/.bin/tsx scripts/selftest-tag-short.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-site.mts
           ../mcp/node_modules/.bin/tsx scripts/selftest-solana-opened.mts
           # a phone with no Solana wallet: Open in Phantom / Solflare links in their documented
