@@ -103,7 +103,7 @@ export default function PrivateFinancePost() {
         </li>
         <li>
           <strong>Earn.</strong> Next. Money going in and out shows, and so does the lending vault
-          it went to. Who is saving, and how much they hold, doesn&apos;t.
+          it went to. Who is earning, and how much they hold, doesn&apos;t.
         </li>
         <li>
           <strong>Borrow.</strong> Planned. The loan shows, so it can be closed if what backs it

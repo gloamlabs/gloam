@@ -16,7 +16,7 @@ export const TESTER_USE_LABEL: Record<TesterUse, string> = {
   pay: "Pay people",
   payroll: "Payroll",
   links: "Claim links",
-  saving: "Saving",
+  saving: "Yields",
   other: "Other",
 };
 

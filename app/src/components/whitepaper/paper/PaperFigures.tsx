@@ -65,7 +65,7 @@ function Text({ x, y, children, size = 13, fill = SOFT, anchor = "start", weight
   );
 }
 
-/** Figure 1: one month of savings, as the chain shows it and as the owner sees it. Heights are to scale. */
+/** Figure 1: one month of yield, as the chain shows it and as the owner sees it. Heights are to scale. */
 export function TwoViews() {
   const base = 292;
   const px = 110 / 1000; // pixels a dollar
@@ -169,7 +169,7 @@ export function ShareAccount() {
       </Text>
       <rect x={24.5} y={38.5} width={287} height={78} rx={10} fill="none" stroke={INK} />
       <Text x={42} y={70} fill={INK} size={15}>
-        Savings market
+        Yield market
       </Text>
       <Text x={42} y={94}>Total and price, open to all</Text>
       {[0, 1, 2].map((i) => (
@@ -201,7 +201,7 @@ export function ShareAccount() {
   );
 }
 
-/** Figure 4: out of savings in one step. */
+/** Figure 4: out of yields in one step. */
 export function OneStep() {
   const boxes: { title: string; sub: string; glass?: boolean }[] = [
     { title: "Gloam vault", sub: "a proof releases it" },
