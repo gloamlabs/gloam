@@ -38,6 +38,7 @@ const { activeSpendableNotes, loadLocalNotes, saveLocalNote } = await import("..
 const { decodeNotePackage } = await import("../src/lib/notePackage");
 const { loadBatches, newBatch, runPayroll, saveBatch, RELAY_LIMIT_PAUSE, RUN_ELSEWHERE } = await import("../src/lib/payroll");
 const { RelaySubmitError } = await import("../src/lib/relay/client");
+const { payrollGasMost, payrollGasWei, gasInAsset, assetInGas } = await import("../src/lib/payrollGas");
 const { PAYROLL_SAVED_EVENT, pendingPayrollRuns, restorePayrollRuns } = await import("../src/lib/payrollStore");
 const { makeSentLink, paymentNullifier } = await import("../src/lib/sentLinks");
 const { loadSentLinks, markSentLinksUsed, openSentLinks, restoreSentLinks, saveSentLink } = await import(
@@ -686,6 +687,240 @@ for (const locks of [true, false]) {
     else await withoutLocks(go);
   });
 }
+
+// ---------------------------------------------------------------- the run's gas (lib/payrollGas)
+
+type GasDeps = NonNullable<PayrollEngineDeps["gas"]>;
+/** A relay that takes gas: what it was asked, and a cash out that spends the note in the vault. */
+function gasRelay(pool: Pool, owner: Address, over: Partial<GasDeps> & { price?: bigint; most?: number | null } = {}) {
+  const seen = { quotes: [] as number[], aside: [] as bigint[], out: [] as Hex[], claims: [] as string[], passes: [] as unknown[] };
+  const { price = 500n, most = null, ...rest } = over;
+  const nullifierOf = async (n: LocalNote) =>
+    fieldToHex(await noteNullifierPoseidon(hexToField(n.secret), hexToField(n.commitment)));
+  const gas: GasDeps = {
+    quote: async (people) => (seen.quotes.push(people), { amount: price.toString(), most }),
+    // what splitNote does: the note is spent into the amount and its change, both saved
+    setAside: async (note, amount) => {
+      seen.aside.push(amount);
+      pool.spent.add(lc(await nullifierOf(note)));
+      const { updateLocalNote } = await import("../src/lib/shield");
+      updateLocalNote(note.id, { status: "recovered" });
+      await fund(pool, owner, BigInt(note.amountWei) - amount, `${note.id}-chg-${seen.aside.length}`);
+      return fund(pool, owner, amount, `${note.id}-gas-${seen.aside.length}`);
+    },
+    cashOut: async (note) => {
+      const n = await nullifierOf(note);
+      seen.out.push(n);
+      if (pool.spent.has(lc(n))) throw new RelaySubmitError("This note is already spent.", "AlreadySpent");
+      pool.spent.add(lc(n));
+      return pool.unrelatedSuccess();
+    },
+    claim: async (p) => (seen.claims.push(p.amount), { tx: p.tx ?? (`0x${"9".repeat(64)}` as Hex), token: "pass" }),
+    ...rest,
+  };
+  return { gas, seen };
+}
+const withGas = (b: PayrollBatch, amount: bigint): PayrollBatch => ({ ...b, gas: { amount: amount.toString(), status: "due" } });
+function gasDeps(pool: Pool, gas: GasDeps, passes: unknown[] = []): PayrollEngineDeps {
+  const d = deps(pool, pool.land);
+  return { ...d, gas, submitTransfer: (a) => (passes.push(a.gasPass), d.submitTransfer(a)) };
+}
+
+await test("gas: paid once before anyone, out of the balance, and every payment carries its pass", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g1");
+  const { gas, seen } = gasRelay(pool, owner);
+  const done = await runPayroll(withGas(runFor(owner, [1_000n, 2_000n]), 500n), gasDeps(pool, gas, seen.passes));
+  assert.equal(done.status, "done");
+  assert.deepEqual(seen.quotes, [2]);
+  assert.deepEqual(seen.aside, [500n]);
+  assert.equal(seen.out.length, 1);
+  assert.equal(done.gas?.status, "paid");
+  assert.deepEqual(done.gas?.pass?.token, "pass");
+  assert.equal(done.gas?.secret, undefined, "its key goes once the pass is in");
+  assert.deepEqual(seen.passes.map((p) => (p as { token: string }).token), ["pass", "pass"]);
+  const left = activeSpendableNotes(loadLocalNotes(owner)).reduce((s, n) => s + BigInt(n.amountWei), 0n);
+  assert.equal(left, 6_500n, "10,000 less 3,000 of pay and 500 of gas");
+});
+
+await test("gas: a run from the company's own wallet, or one that was already paying people, pays none", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g2");
+  const { gas, seen } = gasRelay(pool, owner);
+  const own = await runPayroll({ ...runFor(owner, [100n]), relay: false }, gasDeps(pool, gas));
+  assert.equal(own.status, "done");
+  const old = runFor(owner, [100n, 200n]);
+  old.rows[0]!.status = "paid";
+  const resumed = await runPayroll(old, gasDeps(pool, gas));
+  assert.equal(resumed.status, "done");
+  assert.equal(resumed.gas, undefined);
+  assert.deepEqual([seen.quotes, seen.out], [[], []]);
+});
+
+await test("gas: a price that went up is said and never taken unseen; resuming pays the one that was said", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g3");
+  const { gas, seen } = gasRelay(pool, owner, { price: 601n });
+  const run = withGas(runFor(owner, [1_000n]), 500n);
+  await assert.rejects(runPayroll(run, gasDeps(pool, gas)), /network cost for this run is .* now\. Nothing was sent/);
+  assert.equal((await stored(run.id)).gas?.amount, "601");
+  assert.equal(seen.aside.length + seen.out.length, 0);
+  const done = await runPayroll(await stored(run.id), gasDeps(pool, gas));
+  assert.equal(done.status, "done");
+  assert.deepEqual(seen.aside, [601n]);
+  // inside the room the price carries, what was shown is what is taken; cheaper than shown, the cheaper one is
+  const near = gasRelay(pool, owner, { price: 600n });
+  await runPayroll(withGas(runFor(owner, [10n]), 500n), gasDeps(pool, near.gas));
+  const less = gasRelay(pool, owner, { price: 400n });
+  await runPayroll(withGas(runFor(owner, [11n]), 500n), gasDeps(pool, less.gas));
+  assert.deepEqual([near.seen.aside, less.seen.aside], [[500n], [400n]]);
+});
+
+await test("gas: a run the page never priced (an old one nobody was paid in) says its cost first", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g4");
+  const { gas, seen } = gasRelay(pool, owner);
+  const run = runFor(owner, [1_000n]);
+  await assert.rejects(runPayroll(run, gasDeps(pool, gas)), /Nothing was sent/);
+  assert.equal(seen.out.length, 0);
+  assert.equal((await runPayroll(await stored(run.id), gasDeps(pool, gas))).status, "done");
+});
+
+await test("gas: a run bigger than the relay can pay for now is turned away, and charged nothing", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g5");
+  const { gas, seen } = gasRelay(pool, owner, { most: 1 });
+  const run = withGas(runFor(owner, [100n, 100n]), 500n);
+  await assert.rejects(runPayroll(run, gasDeps(pool, gas)), /can pay up to 1 person/);
+  assert.equal(seen.aside.length + seen.out.length, 0);
+  assert.equal((await stored(run.id)).rows[0]!.status, "queued");
+});
+
+await test("gas: the tab closes after it was set aside: the same entry pays, nothing is taken twice", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g6");
+  const first = gasRelay(pool, owner, {
+    cashOut: async () => {
+      throw new RelaySubmitError("The relay has reached its limit.", "spend_cap");
+    },
+  });
+  const run = withGas(runFor(owner, [1_000n]), 500n);
+  await assert.rejects(runPayroll(run, gasDeps(pool, first.gas)), new RegExp(RELAY_LIMIT_PAUSE.slice(0, 40)));
+  const paused = await stored(run.id);
+  assert.ok(paused.gas?.noteId);
+  assert.equal(paused.gas?.nullifier, undefined, "nothing went out");
+  // dearer by then: what was set aside is what was agreed
+  const second = gasRelay(pool, owner, { price: 900n });
+  const done = await runPayroll(paused, gasDeps(pool, second.gas));
+  assert.equal(done.status, "done");
+  assert.deepEqual([first.seen.aside, second.seen.aside, second.seen.out.length], [[500n], [], 1]);
+});
+
+await test("gas: the relay's answer is lost: waited for, settled from the vault, never paid twice", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g7");
+  let out: Hex | null = null;
+  const lost = gasRelay(pool, owner, {
+    cashOut: async (note) => {
+      out = fieldToHex(await noteNullifierPoseidon(hexToField(note.secret), hexToField(note.commitment)));
+      throw new RelaySubmitError("Could not reach the relay.", "network");
+    },
+  });
+  const run = withGas(runFor(owner, [1_000n]), 500n);
+  await assert.rejects(runPayroll(run, gasDeps(pool, lost.gas)), /hasn't confirmed it yet/);
+  // at once: still inside its time to land, so it is not sent again
+  const again = gasRelay(pool, owner);
+  await assert.rejects(runPayroll(await stored(run.id), gasDeps(pool, again.gas)), /hasn't confirmed it yet/);
+  assert.equal(again.seen.out.length, 0);
+  // it landed after all
+  pool.spent.add(lc(out!));
+  const done = await runPayroll(await stored(run.id), gasDeps(pool, again.gas, again.seen.passes));
+  assert.equal(done.status, "done");
+  assert.deepEqual([again.seen.out.length, again.seen.aside.length, again.seen.claims.length], [0, 0, 1]);
+  assert.equal(done.gas?.pass?.tx, `0x${"9".repeat(64)}`, "the relay looked its own send up");
+});
+
+await test("gas: one that never landed goes out again as the same entry, even if this browser lost its copy", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g8");
+  const lost = gasRelay(pool, owner, {
+    cashOut: async () => {
+      throw new RelaySubmitError("Could not reach the relay.", "network");
+    },
+  });
+  const run = withGas(runFor(owner, [1_000n]), 500n);
+  await assert.rejects(runPayroll(run, gasDeps(pool, lost.gas)));
+  const later = await stored(run.id);
+  later.gas!.sentAt! -= 11 * 60_000;
+  await saveBatch(later);
+  const was = later.gas!.nullifier;
+  const { updateLocalNote } = await import("../src/lib/shield");
+  await updateLocalNote(later.gas!.noteId!, { status: "recovered" });
+  const again = gasRelay(pool, owner);
+  const done = await runPayroll(later, gasDeps(pool, again.gas));
+  assert.equal(done.status, "done");
+  assert.deepEqual([again.seen.aside, again.seen.out], [[], [was]]);
+});
+
+await test("gas: paid, but no pass comes: people are still paid, and the next resume asks again", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g9");
+  const { gas, seen } = gasRelay(pool, owner, {
+    claim: async () => {
+      throw new RelaySubmitError("Too old.", "too_old");
+    },
+  });
+  const done = await runPayroll(withGas(runFor(owner, [1_000n]), 500n), gasDeps(pool, gas, seen.passes));
+  assert.equal(done.status, "done");
+  assert.equal(done.gas?.status, "paid");
+  assert.deepEqual(seen.passes, [undefined]);
+});
+
+await test("gas: not enough for it in the balance: the run waits for money, nothing is sent", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 400n, "g10");
+  const { gas, seen } = gasRelay(pool, owner);
+  const run = await runPayroll(withGas(runFor(owner, [100n]), 500n), gasDeps(pool, gas));
+  assert.equal(run.status, "needs_funds");
+  assert.equal(seen.aside.length + seen.out.length, 0);
+});
+
+await test("gas: refused before approval: an unapproved run is charged nothing", async () => {
+  const pool = mockPool();
+  const owner = employer();
+  await fund(pool, owner, 10_000n, "g11");
+  const { gas, seen } = gasRelay(pool, owner);
+  const run = withGas(runFor(owner, [100n]), 500n);
+  await assert.rejects(runPayroll(run, { ...gasDeps(pool, gas), approval: async () => "This run needs an approval." }), /needs an approval/);
+  assert.equal(seen.quotes.length + seen.out.length, 0);
+});
+
+await test("gas: the price covers everyone, the two moves and a fifth more; what it buys back is never more", () => {
+  const gwei = 1_000_000_000n;
+  const p = { chainId: 4663, pq: true, people: 200, gasPriceWei: gwei / 50n };
+  const wei = payrollGasWei(p);
+  // 200 people on Robinhood Chain measured 22.6M gas each on 1 January 2027: $146 before the two moves and the room
+  const usd = Number(gasInAsset({ wei, coinMicros: 1_619_130_000n, assetMicros: 1_000_000n, decimals: 6, stable: true })) / 1e6;
+  assert.ok(usd > 170 && usd < 185, `${usd}`);
+  const amount = gasInAsset({ wei, coinMicros: 1_619_130_000n, assetMicros: 1_000_000n, decimals: 6, stable: true });
+  assert.equal(amount % 10_000n, 0n, "whole cents");
+  const back = assetInGas({ amount, coinMicros: 1_619_130_000n, assetMicros: 1_000_000n, decimals: 6 });
+  assert.ok(back >= wei && back < wei + wei / 1_000n);
+  // a relay holding exactly that much can pay exactly that many
+  assert.equal(payrollGasMost({ ...p, balanceWei: wei }), 200);
+  assert.equal(payrollGasMost({ ...p, balanceWei: 0n }), 0);
+  return Promise.resolve();
+});
 
 await test("an ETH run asks for the ETH it needs, not 0.01 ETH steps; its totals show two places", async () => {
   const { fundingPlan } = await import("../src/lib/payroll");

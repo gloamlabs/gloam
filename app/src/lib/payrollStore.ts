@@ -37,6 +37,11 @@ export function holdsPendingPayment(r: PayrollRow): boolean {
   return Boolean(r.spendNullifier) && r.status !== "paid" && r.status !== "failed";
 }
 
+/** The run paid for its gas, or may have, and still has people to pay: dropping it would lose what was paid. */
+function holdsPaidGas(b: PayrollBatch): boolean {
+  return Boolean(b.gas?.nullifier) && b.rows.some((r) => r.status !== "paid" && r.status !== "failed");
+}
+
 /** The bound account's runs as stored (none with no account bound). */
 function storedRaw(): string | null {
   if (typeof window === "undefined") return null;
@@ -80,7 +85,7 @@ async function mutate(change: (all: PayrollBatch[]) => PayrollBatch[] | null): P
       if (!next) return;
       // Claim links are money: stored encrypted under the same device key as notes.
       let others = 0;
-      const kept = next.filter((b) => b.rows.some(holdsPendingPayment) || ++others <= KEEP_RUNS);
+      const kept = next.filter((b) => b.rows.some(holdsPendingPayment) || holdsPaidGas(b) || ++others <= KEEP_RUNS);
       const sealed = await sealJson(kept);
       if (window.localStorage.getItem(key) !== raw && attempt < 5) continue;
       window.localStorage.setItem(key, sealed);

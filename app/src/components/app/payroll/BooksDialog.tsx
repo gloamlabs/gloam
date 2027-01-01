@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { useModalFocus } from "@/hooks/useModalFocus";
 import { Select } from "@/components/ui/Select";
-import type { PayrollBatch } from "@/lib/payroll";
+import { gasAmountText, type PayrollBatch } from "@/lib/payroll";
 import type { Fiat } from "@/lib/payrollImport";
 import {
   BOOKS_PRODUCTS,
@@ -232,6 +232,8 @@ export function BooksDialog({
           <p className="text-[13.5px] leading-relaxed text-mute">
             A journal entry for this run: your own record of what you paid. {BOOKS_PRODUCTS[product]} sees whatever goes in
             it, so it holds the total unless you choose a line per person.
+            {batch.gas?.status === "paid" &&
+              ` The network cost, ${gasAmountText(batch.gas.amount, batch.asset)} ${symbol}, isn't in it: book that one yourself.`}
           </p>
 
           <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Accounting software">

@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Mark } from "@/components/Logo";
 import { shortAddress } from "@/lib/chain";
 import { formatAssetAmount } from "@/lib/shield";
-import type { PayrollBatch } from "@/lib/payroll";
+import { gasAmountText, type PayrollBatch } from "@/lib/payroll";
 import { tagEnds } from "@/lib/tagShort";
 
 /**
@@ -37,6 +37,8 @@ export function PayrollInvoice({
   const number = invoiceNumber(batch);
   const paid = batch.rows.filter((r) => r.status === "paid");
   const total = paid.reduce((s, r) => s + BigInt(r.amount), 0n);
+  /** What the run paid for its gas (lib/payrollGas), or null when it paid none. */
+  const gas = batch.gas?.status === "paid" ? BigInt(batch.gas.amount) : null;
   const issued = new Date(batch.createdAt).toLocaleDateString("en-US", {
     month: "long",
     day: "numeric",
@@ -220,11 +222,11 @@ export function PayrollInvoice({
                 </div>
                 <div className="flex justify-between gap-4 py-1.5">
                   <dt className="text-mute">Network fees</dt>
-                  <dd className="text-foreground">{batch.relay ? "Covered by Gloam" : "Paid by your wallet"}</dd>
+                  <dd className="text-foreground">{gas !== null ? `${gasAmountText(gas, batch.asset)} ${symbol}` : batch.relay ? "Covered by Gloam" : "Paid by your wallet"}</dd>
                 </div>
                 <div className="mt-2 flex items-baseline justify-between gap-4 border-t border-foreground/80 pt-3">
                   <dt className="text-[14px] text-foreground">Total paid</dt>
-                  <dd className="tnum text-[22px] font-light tracking-[-0.015em] text-foreground">{money(total)}</dd>
+                  <dd className="tnum text-[22px] font-light tracking-[-0.015em] text-foreground">{money(total + (gas ?? 0n))}</dd>
                 </div>
               </dl>
             </div>
@@ -233,7 +235,8 @@ export function PayrollInvoice({
               <p className="text-foreground">What the public chain shows</p>
               <p className="mt-1">
                 {paid.length} private {paid.length === 1 ? "transfer" : "transfers"}, with no names and no amounts
-                {batch.relay ? ", sent by Gloam so your wallet never appears next to them" : ""}. Only you hold
+                {batch.relay ? ", sent by Gloam so your wallet never appears next to them" : ""}.
+                {gas !== null ? " The network cost shows as one cash out to Gloam, with its amount and not your wallet." : ""} Only you hold
                 this invoice: it is made in your browser and Gloam does not keep a copy.
               </p>
             </div>

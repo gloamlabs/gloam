@@ -63,7 +63,7 @@ function body(): string {
 > Private finance on public chains. Gloam supports ${SITE_MAINNET_COUNT}. Its EVM vaults give people and AI agents a private stablecoin balance on ${chains}: hold, pay, get paid${swapsPausedForMove() ? " and run payroll" : ", run payroll and swap"}, with amounts and payees hidden from the public chain. It is self-custodial: zero-knowledge proofs are made on the user's own device, and nobody, including the Gloam team, can move a user's money.
 
 - Adding money and cashing out are public transfers. Everything in between (balances, private payments, payroll, swaps) stays private.
-- Private payments are free. Cashing out costs ${CASH_OUT_FEE_PERCENT}. The Gloam relay can send private transactions for the user, so their wallet doesn't appear next to them.
+- Private payments are free. Cashing out costs ${CASH_OUT_FEE_PERCENT}. A payroll run pays the network cost of sending it, shown before it starts. The Gloam relay can send private transactions for the user, so their wallet doesn't appear next to them.
 - Depositing wallets are screened. A user can prove a balance, a payment or a payroll total to one person they choose.
 - Gloam names: an @name points to a Gloam address and is paid for in $GLOAM.
 - $GLOAM is on Robinhood Chain at ${GLOAM_TOKEN}. A copycat token uses the same name, so match the address, not the name.

@@ -13,6 +13,8 @@
  *     payment, so only that person reads it (lib/paymentNote).
  *   - Through the relay, the employer's wallet never appears next to any of
  *     the payments. The public sees private transfers, never who or how much.
+ *   - A run the relay sends pays its own gas first (lib/payrollGas): one cash out
+ *     from the private balance to Gloam's treasury, at the price the page showed.
  *
  * Crash safety: before a payment is submitted, its change note and the batch
  * row are persisted. A row is paid only once the pool holds that row's own
@@ -54,6 +56,7 @@ import { getActiveNetwork, getNetwork, NETWORK_KEYS, type GloamNetwork } from "@
 import {
   activeSpendableNotes,
   assetDecimals,
+  assetLabel,
   formatAssetAmountExact,
   loadLocalNotes,
   noteNetworkProblem,
@@ -62,10 +65,14 @@ import {
   parseAssetAmount,
   saveLocalNote,
   shieldPoolAbi,
+  summaryDecimals,
   updateLocalNote,
   type LocalNote,
 } from "@/lib/shield";
 import { accountShown, SIGNED_OUT_MESSAGE } from "@/lib/accountSlot";
+import { PAYROLL_MAX_ROWS } from "@/lib/payrollLimits";
+import { gasPriceStillFine, type GasPass, type PayrollGasQuote, type RunGas } from "@/lib/payrollGas";
+import { SPLIT_MAYBE_SENT, SPLIT_NO_PATH, SPLIT_REVERTED, spendPlanFor } from "@/lib/cashOutSplit";
 import type { StoredApproval } from "@/lib/payrollApproval";
 
 // ------------------------------------------------------------------ types
@@ -138,6 +145,8 @@ export type PayrollBatch = {
   payday?: string;
   /** A second person's signed approval of this exact run (lib/payrollApproval), when approvals are on. */
   approval?: StoredApproval;
+  /** What the run pays for its gas (lib/payrollGas), as the page showed it, and how far that got. Missing when it pays none. */
+  gas?: RunGas;
 };
 
 export type DraftRow = {
@@ -223,7 +232,7 @@ export function applyPayrollNames(rows: DraftRow[], answers: ReadonlyMap<string,
 
 // ------------------------------------------------------------------ CSV
 
-export const PAYROLL_MAX_ROWS = 200;
+export { PAYROLL_MAX_ROWS };
 
 /** The note column is optional: lists without it work as they always have. */
 export const PAYROLL_TEMPLATE = [
@@ -583,7 +592,19 @@ export type SubmitTransfer = (args: {
   root: Hex;
   nullifier: Hex;
   commitments: readonly [Hex, Hex];
+  /** The run paid its gas: the relay holds the payment against that (lib/relay/payrollGas). */
+  gasPass?: GasPass;
 }) => Promise<Hex>;
+
+/** How a run the relay sends pays its gas (lib/payrollGasRun is the app's own). */
+export type PayrollGasDeps = {
+  quote: (people: number) => Promise<PayrollGasQuote>;
+  /** Puts exactly `amount` of `note` in an entry of its own, and returns that entry once it is in the vault. */
+  setAside: (note: LocalNote, amount: bigint, path: PoseidonMerklePath) => Promise<LocalNote>;
+  /** Cashes the whole entry out to Gloam's treasury through the relay. */
+  cashOut: (note: LocalNote, path: PoseidonMerklePath) => Promise<Hex>;
+  claim: (paid: { tx?: Hex; secret: Hex; asset: Address; amount: string }) => Promise<GasPass>;
+};
 
 export type SubmitMemo = (args: { paymentCommitment: Hex; memo: Hex }) => Promise<Hex>;
 
@@ -605,6 +626,8 @@ export type PayrollEngineDeps = {
    * again as it was. Left out when approvals are off, so nothing changes.
    */
   approval?: (batch: PayrollBatch) => Promise<string | null>;
+  /** Left out when the company's own wallet sends the run and pays its gas there. */
+  gas?: PayrollGasDeps;
 };
 
 export class PayrollStop extends Error {}
@@ -764,7 +787,7 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
   const wrongNetwork = runNetworkProblem(batch, client);
   if (wrongNetwork) throw new Error(wrongNetwork);
   const emit = async () => {
-    deps.onUpdate({ ...batch, rows: batch.rows.map((r) => ({ ...r })) });
+    deps.onUpdate({ ...batch, rows: batch.rows.map((r) => ({ ...r })), ...(batch.gas ? { gas: { ...batch.gas } } : {}) });
     await saveBatch(batch);
   };
   // Every change is saved before anything is sent, so the stored rows are the truth.
@@ -777,6 +800,8 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
     }
     // an approval saved since this copy was read (lib/payrollApprovalStore attachApproval)
     if (stored.approval) batch.approval = stored.approval;
+    // what was paid for gas is the stored run's, never an older copy's
+    if (stored.gas) batch.gas = stored.gas;
   }
   // Short addresses (gloamr3) still to be paid are read from Base and checked first: one
   // that doesn't resolve stops the run here, before anything is approved, proven or sent.
@@ -785,6 +810,8 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
   await emit();
   /** The approval checked out for this run (deps.approval): asked once, before the first new payment. */
   let approved = !deps.approval;
+  /** The run's gas is paid (or it pays none): settled once, before the first new payment. */
+  let gasSettled = false;
 
   try {
     for (const row of batch.rows) {
@@ -814,6 +841,10 @@ async function runHeld(batch: PayrollBatch, deps: PayrollEngineDeps): Promise<Pa
         const refused = await deps.approval!(batch);
         if (refused) throw new Error(refused);
         approved = true;
+      }
+      if (!gasSettled && !row.spendNullifier) {
+        await payRunGas(batch, deps, emit);
+        gasSettled = true;
       }
 
       await payRow(batch, row, deps, emit);
@@ -878,7 +909,7 @@ async function sentOutcome(
  * time before sending the same payment again. A reverted receipt is final, and a
  * payment never handed to a wallet or the relay has nothing in flight.
  */
-async function mayStillLand(client: PublicClient, row: PayrollRow): Promise<boolean> {
+async function mayStillLand(client: PublicClient, row: Pick<PayrollRow, "sentAt" | "txHash">): Promise<boolean> {
   if (!row.sentAt || Date.now() - row.sentAt > LAND_WINDOW_MS) return false;
   if (!row.txHash) return true;
   const receipt = await client.getTransactionReceipt({ hash: row.txHash }).catch(() => null);
@@ -905,6 +936,220 @@ async function holdUnconfirmed(row: PayrollRow, why: string, emit: () => Promise
 /** The relay answered no before it sent anything (its hourly limit, no gas, a failed check), so this send never went out. */
 function refusedByRelay(e: unknown): e is RelaySubmitError {
   return e instanceof RelaySubmitError && !relayMaybeSent(e);
+}
+
+// ------------------------------------------------------------------ the run's gas
+
+const GAS_CONFIRMING =
+  "The network cost was sent and the network hasn't confirmed it yet. Resume the run in a minute to check. It is never paid twice.";
+const GAS_UNREAD = "Couldn't read the network just now, so nothing was sent. Resume the run in a minute.";
+const GAS_NOT_THROUGH = "The network cost didn't go through, so nobody was paid yet. Resume the run to try again.";
+const GAS_ASIDE_UNSURE =
+  "The network was slow while this run's network cost was set aside. Your money is safe in your private balance. Resume the run in a minute.";
+/** Answers after which asking for the pass again gives the same one. */
+const PASS_REFUSED = new Set(["not_gas", "not_yours", "too_old", "bad_request", "network"]);
+
+/** A run's network cost as people read it: every unit, and in cents for a stablecoin ("11.70", "1.00"). */
+export function gasAmountText(raw: bigint | string, asset: Address): string {
+  const exact = formatAssetAmountExact(raw, asset);
+  if (summaryDecimals(asset) !== 2) return exact;
+  const [whole, cents = ""] = exact.split(".");
+  return `${whole}.${cents.padEnd(2, "0")}`;
+}
+
+/** Said when the relay's own gas can't cover the run: nobody is charged for one it can't finish. */
+export function relayTooSmallMessage(most: number, networkLabel: string): string {
+  const people = most === 1 ? "1 person" : `${most} people`;
+  return most > 0
+    ? `Gloam's relay can pay up to ${people} on ${networkLabel} right now. Split the list, or turn off Hide my wallet to send it from your own wallet.`
+    : `Gloam's relay is low on gas on ${networkLabel} right now. Try again later, or turn off Hide my wallet to send it from your own wallet.`;
+}
+
+/**
+ * Pays the run's gas before its first payment: the exact amount goes into an entry of its
+ * own, and that entry is cashed out to Gloam's treasury. Saved step by step, so a closed tab
+ * picks up where it was: an entry set aside is used, a cash out that landed is never made
+ * again, and one that may still land is waited for. Only an amount the page showed is ever
+ * paid; a price that moved up is saved with the run, said, and paid when the run is resumed.
+ */
+async function payRunGas(batch: PayrollBatch, deps: PayrollEngineDeps, emit: () => Promise<void>): Promise<void> {
+  const how = deps.gas;
+  if (!how || !batch.relay) return;
+  if (batch.gas?.status === "paid") return claimPass(batch, how, emit);
+  const left = batch.rows.filter((r) => r.status !== "paid" && r.status !== "failed" && !r.spendNullifier);
+  // a run that was already paying people before runs paid their gas goes on as it started
+  if (!batch.gas && batch.rows.some((r) => r.status === "paid" || r.sentAt)) return;
+  // said above the list, and kept with the run for after a reload
+  const stop = async (why: string): Promise<never> => {
+    left[0]!.error = why;
+    await emit();
+    throw new Error(why);
+  };
+  const { client } = deps;
+  const tree = await syncUntil(deps, batch);
+  const mine = fundingNotes(batch.employer, batch.asset, tree, batch);
+  const spent = (nullifier: Hex) => isSpent(client, batch.pool, nullifier).catch(() => null);
+  const settled = async () => {
+    const gas = batch.gas!;
+    gas.status = "paid";
+    if (gas.noteId) updateLocalNote(gas.noteId, { status: "recovered", movedBack: false, ...(gas.txHash ? { txHash: gas.txHash } : {}) });
+    await emit();
+    await claimPass(batch, how, emit);
+  };
+
+  if (batch.gas?.nullifier) {
+    const landed = await spent(batch.gas.nullifier);
+    if (landed === null) return stop(GAS_UNREAD);
+    if (landed) return settled();
+    if (await mayStillLand(client, batch.gas)) return stop(GAS_CONFIRMING);
+  } else {
+    let q: PayrollGasQuote;
+    try {
+      q = await how.quote(left.length);
+    } catch (e) {
+      return stop(walletErrorForPeople(e, "Couldn't read the network cost just now, so nothing was sent. Resume the run in a minute."));
+    }
+    if (q.most !== null && left.length > q.most) return stop(relayTooSmallMessage(q.most, runNetwork(batch)?.label ?? "this network"));
+    if (!batch.gas?.noteId) {
+      if (q.amount === null) {
+        delete batch.gas;
+        return emit();
+      }
+      const now = BigInt(q.amount);
+      const shown = batch.gas ? BigInt(batch.gas.amount) : null;
+      if (shown === null || !gasPriceStillFine(shown, now)) {
+        batch.gas = { amount: now.toString(), status: "due" };
+        return stop(
+          `The network cost for this run is ${gasAmountText(now, batch.asset)} ${assetLabel(batch.asset)} now. Nothing was sent. Resume the run to pay it and start.`
+        );
+      }
+      // an entry of exactly what was shown is there when an earlier try set it aside and its answer got lost
+      const aside = mine.some((n) => BigInt(n.amountWei) === shown);
+      if (now < shown && !aside) batch.gas = { amount: now.toString(), status: "due" };
+    }
+  }
+
+  const gas = batch.gas!;
+  const amount = BigInt(gas.amount);
+  const readPath = async (n: LocalNote) => {
+    const at = (await syncUntil(deps, batch, n.commitment)) ?? null;
+    const leaf = at?.indexByCommitment.get(n.commitment.toLowerCase());
+    return at && leaf != null ? ((await at.pathForLeaf(leaf)) as PoseidonMerklePath | null) : null;
+  };
+  let note: LocalNote | undefined;
+  if (gas.nullifier) {
+    // sent before and never landed: that same entry again, so only one of the two can land
+    note = mine.find((n) => n.id === gas.noteId) ?? (await gasEntry(batch, gas));
+    if (!note) return stop(GAS_CONFIRMING);
+  } else if (gas.noteId) {
+    note = await unspentNote(batch, client, mine.filter((n) => n.id === gas.noteId && BigInt(n.amountWei) === amount));
+  }
+  if (!note) {
+    // nothing set aside, or it went elsewhere since: the amount comes out of the balance
+    delete gas.noteId;
+    note = await unspentNote(
+      batch,
+      client,
+      mine.filter((n) => BigInt(n.amountWei) >= amount).sort((a, b) => (BigInt(a.amountWei) < BigInt(b.amountWei) ? -1 : 1))
+    );
+  }
+  if (!note) {
+    batch.status = "needs_funds";
+    left[0]!.error = "Not enough in one private balance entry for the network cost. Add money privately, then resume.";
+    await emit();
+    throw new PayrollStop();
+  }
+  const notYours = noteNetworkProblem(note, batch);
+  if (notYours) return stop(notYours);
+  const refusedText = (e: unknown, fallback: string) =>
+    e instanceof RelaySubmitError && e.code === "spend_cap" ? RELAY_LIMIT_PAUSE : walletErrorForPeople(e, fallback);
+
+  if (!gas.nullifier && spendPlanFor(note, amount) !== "direct") {
+    const path = await readPath(note);
+    if (!path) return stop(GAS_UNREAD);
+    await emit();
+    try {
+      note = await how.setAside(note, amount, path);
+    } catch (e) {
+      const unsure = e instanceof Error && [SPLIT_MAYBE_SENT, SPLIT_NO_PATH, SPLIT_REVERTED].includes(e.message);
+      return stop(unsure ? GAS_ASIDE_UNSURE : refusedText(e, GAS_NOT_THROUGH));
+    }
+  }
+  gas.noteId = note.id;
+  const path = await readPath(note);
+  if (!path) return stop(GAS_UNREAD);
+
+  const before = { secret: gas.secret, nullifier: gas.nullifier, sentAt: gas.sentAt, txHash: gas.txHash };
+  gas.secret = note.secret as Hex;
+  gas.nullifier = fieldToBytes32(await noteNullifierPoseidon(hexToField(note.secret), hexToField(note.commitment)));
+  gas.sentAt = Date.now();
+  gas.txHash = undefined;
+  await emit();
+  try {
+    gas.txHash = await how.cashOut(note, path);
+  } catch (e) {
+    if ((await spent(gas.nullifier)) === true) return settled();
+    if (relayMaybeSent(e)) return stop(GAS_CONFIRMING);
+    // nothing went out: back to how it was, so the next try sends at once
+    Object.assign(gas, before);
+    return stop(refusedText(e, GAS_NOT_THROUGH));
+  }
+  await emit();
+  const outcome = await deps.waitForTx(gas.txHash).catch(() => null);
+  // the vault's own record decides, not the receipt alone
+  for (let i = 0; i < 4; i++) {
+    if ((await spent(gas.nullifier)) === true) return settled();
+    if (outcome !== "success") break;
+    await sleep(1_250);
+  }
+  return stop(outcome === "reverted" ? GAS_NOT_THROUGH : GAS_CONFIRMING);
+}
+
+/** The entry a run's gas was cashed out from, from the run's own record: for a resend when this browser's copy of it is gone. */
+async function gasEntry(batch: PayrollBatch, gas: RunGas): Promise<LocalNote | undefined> {
+  if (!gas.secret || !gas.noteId || !gas.nullifier) return undefined;
+  const secret = hexToField(gas.secret);
+  const commitment = await noteCommitmentPoseidon(secret, BigInt(gas.amount), batch.asset);
+  if (fieldToBytes32(await noteNullifierPoseidon(secret, commitment)) !== gas.nullifier) return undefined;
+  return {
+    id: gas.noteId,
+    chainId: batch.chainId,
+    pool: batch.pool,
+    asset: batch.asset,
+    amountWei: gas.amount,
+    commitment: fieldToHex(commitment),
+    secret: gas.secret,
+    nullifier: gas.nullifier,
+    bound: true,
+    scheme: "poseidon",
+    from: batch.employer,
+    createdAt: batch.createdAt,
+    status: "open",
+    source: "local",
+  };
+}
+
+/**
+ * The relay's receipt for gas that was paid. Without it the payments still go, within the
+ * hourly limit everyone shares, and the next resume asks again.
+ */
+async function claimPass(batch: PayrollBatch, how: PayrollGasDeps, emit: () => Promise<void>): Promise<void> {
+  const gas = batch.gas!;
+  const secret = gas.secret;
+  if (gas.pass || !secret) return;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const pass = await how.claim({ ...(gas.txHash ? { tx: gas.txHash } : {}), secret, asset: batch.asset, amount: gas.amount });
+      gas.pass = pass;
+      gas.txHash = pass.tx;
+      // its entry is spent and counted: the key has no more use
+      delete gas.secret;
+      return emit();
+    } catch (e) {
+      if (e instanceof RelaySubmitError && PASS_REFUSED.has(e.code)) return;
+      if (i < 2) await sleep(1_500 * (i + 1));
+    }
+  }
 }
 
 /** The wallet prompt was turned down, so this send never went out. */
@@ -1172,6 +1417,7 @@ async function payRow(
           root: fieldToBytes32(w.publicInputs.root),
           nullifier: row.spendNullifier!,
           commitments: [row.paymentCommitment!, fieldToBytes32(w.publicInputs.newCommitment1)],
+          ...(batch.relay && batch.gas?.pass ? { gasPass: batch.gas.pass } : {}),
         });
       } catch (e) {
         if (refusedByRelay(e)) refused = e;

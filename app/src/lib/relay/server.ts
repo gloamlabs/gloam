@@ -102,6 +102,7 @@ import { TIP1022_UNRESOLVED_MESSAGE, TIP403_RECEIVE_UNCHECKED_MESSAGE } from "@/
 import { cashOutTargetProblem, forwardedCashOutProblem } from "@/lib/cashOutTarget";
 import { tempoPayoutReceiver } from "@/lib/tip403Server";
 import { LockStoreDown, RECEIPT_WATCH_MS, forgetNonce, inSendLanes, inflightKey, inflightTtlSec, isSwapEscrow, markSwapEscrow, readSent, recordSent, relayStoreDown, releaseIfReverted, takeInflight, type InflightLock, type SentRecord } from "@/lib/relay/inflight";
+import { GAS_PASS_SEC, type PassBudget } from "@/lib/relay/gasPass";
 import { jobKeyReady } from "@/lib/relay/jobSeal";
 import { datedOff } from "@/lib/relay/scheduled";
 import { WrongChainRpcError, assertServerRpc, hasServerRpc, serverTransport } from "@/lib/serverRpc";
@@ -557,11 +558,11 @@ export async function checkChainRateLimit(net: GloamNetwork, requester: string):
 type SendEnd = { status: "success" | "reverted"; gasUsed: bigint; priceWei: bigint; extraWei: bigint; priorGas: bigint };
 
 /** An amount held against an hourly count while a send is out. `keeps` says what stays counted once it ended. */
-type Hold = { owner: string; bucket: string; at: number; amount: number; keeps: (end: SendEnd) => number };
+type Hold = { owner: string; bucket: string; at: number; amount: number; windowSec?: number; keeps: (end: SendEnd) => number };
 
-async function addToCount(owner: string, bucket: string, delta: number, at: number): Promise<number> {
+async function addToCount(owner: string, bucket: string, delta: number, at: number, windowSec = 3600): Promise<number> {
   try {
-    return await addRateCount(owner, bucket, delta, at, 3600, { failClosed: true });
+    return await addRateCount(owner, bucket, delta, at, windowSec, { failClosed: true });
   } catch (e) {
     if (!(e instanceof SharedCountUnavailable)) throw e;
     relayStoreDown(e.reason);
@@ -569,25 +570,35 @@ async function addToCount(owner: string, bucket: string, delta: number, at: numb
   }
 }
 
-/** Holds `amount` of `bucket`, or null when that would pass `limit`. With no limit it always holds. */
-async function takeHold(owner: string, bucket: string, amount: number, limit: number | null, keeps: Hold["keeps"]): Promise<Hold | null> {
-  const at = Date.now();
-  const total = await addToCount(owner, bucket, amount, at);
+/**
+ * Holds `amount` of `bucket`, or null when that would pass `limit`. With no limit it always
+ * holds. Counted in the hour it is in, unless `window` names another (a run's paid gas).
+ */
+async function takeHold(
+  owner: string,
+  bucket: string,
+  amount: number,
+  limit: number | null,
+  keeps: Hold["keeps"],
+  window: { at: number; windowSec?: number } = { at: Date.now() }
+): Promise<Hold | null> {
+  const { at, windowSec } = window;
+  const total = await addToCount(owner, bucket, amount, at, windowSec);
   if (limit !== null && total > limit) {
-    await addToCount(owner, bucket, -amount, at);
+    await addToCount(owner, bucket, -amount, at, windowSec);
     return null;
   }
-  return { owner, bucket, at, amount, keeps };
+  return { owner, bucket, at, amount, windowSec, keeps };
 }
 
 /** Gives every hold back: nothing went out. Never throws, as what failed is the send. */
 async function dropHolds(holds: Hold[]): Promise<void> {
-  await Promise.all(holds.map((h) => addToCount(h.owner, h.bucket, -h.amount, h.at).catch(() => 0)));
+  await Promise.all(holds.map((h) => addToCount(h.owner, h.bucket, -h.amount, h.at, h.windowSec).catch(() => 0)));
 }
 
 /** Leaves what `end` says stays counted, and gives back the rest. */
 async function settleHolds(holds: Hold[], end: SendEnd): Promise<void> {
-  await Promise.all(holds.map((h) => addToCount(h.owner, h.bucket, h.keeps(end) - h.amount, h.at).catch(() => 0)));
+  await Promise.all(holds.map((h) => addToCount(h.owner, h.bucket, h.keeps(end) - h.amount, h.at, h.windowSec).catch(() => 0)));
 }
 
 // ---------------------------------------------------------------- memo tickets
@@ -1051,6 +1062,8 @@ type SubmitOpts = {
    * staged call is written only with time left for every part's receipt and then the send.
    */
   landBy?: () => bigint | undefined;
+  /** The gas this payment's run already paid for (lib/relay/payrollGas): it holds against that first. */
+  pass?: PassBudget | null;
   /**
    * A transaction went out (with its hash) or may have (without): the relay account and
    * nonce it carried. Awaited before the reply, and nothing it throws reaches the caller.
@@ -1072,7 +1085,7 @@ type SubmitOpts = {
  * `onEnd`: how the send ended, once its receipt shows it (after the reply). Nothing it
  * throws reaches the send (the partner relay takes back a count whose send reverted).
  */
-export type SendHooks = Pick<SubmitOpts, "beforeBroadcast" | "onEnd">;
+export type SendHooks = Pick<SubmitOpts, "beforeBroadcast" | "onEnd" | "pass">;
 
 /** The call a spend sends, as calldata, for the before-broadcast hook. */
 function callTx(net: GloamNetwork, call: Call): { to: Address; data: Hex } | null {
@@ -1190,13 +1203,18 @@ type SpendTier = "new" | "cashout" | "back";
  * against MEMO_SPEND_SHARE_PCT of it, with the other such messages. Where posting to
  * Ethereum costs extra (Base), the hold has a margin for it, and settles at what the
  * receipt shows. Refused or failed part way, it gives back what it took.
+ *
+ * A payment of a run that paid its own gas (`pass`) holds against what was paid instead of
+ * its sender's share and the cap everyone shares, at the price now rather than the most it
+ * could cost, since the company paid for the run at that price. What it paid used up, the
+ * payment is held like any other. Reverts count against its sender either way.
  */
 async function holdSpend(
   net: GloamNetwork,
   pub: Pick<PublicClient, "getGasPrice">,
   dryRunGas: bigint,
   fees: FeeCap | undefined,
-  opts: { tier: SpendTier; memo?: MemoBudget; senders: readonly string[]; extraGas?: bigint }
+  opts: { tier: SpendTier; memo?: MemoBudget; senders: readonly string[]; extraGas?: bigint; pass?: PassBudget | null }
 ): Promise<Hold[]> {
   const cap = hourlySpendWei(net.chainId);
   if (cap === null) return [];
@@ -1235,6 +1253,12 @@ async function holdSpend(
     holds.push(held);
   };
   const chain = `chain:${net.chainId}`;
+  let paid: Hold | null = null;
+  if (opts.pass && opts.tier === "new") {
+    const cost = gwei(((dryRunGas + (opts.extraGas ?? 0n)) * now * (100n + margin)) / 100n);
+    paid = await takeHold(opts.pass.owner, "relay-spend-pass", cost, opts.pass.gwei, keeps, { at: opts.pass.at, windowSec: GAS_PASS_SEC });
+    if (paid) holds.push(paid);
+  }
   if (opts.memo !== undefined && opts.memo !== "paid") {
     await hold(chain, "relay-spend-memo", gwei((cap * MEMO_SPEND_SHARE_PCT) / 100n), () => new RelayError(MEMO_BUSY_MESSAGE, 429, "memo_busy"));
   }
@@ -1247,7 +1271,7 @@ async function holdSpend(
         await hold(sender, `relay-spend-back-${net.chainId}`, limit, () => new RelayError(BACK_SHARE_MESSAGE, 429, "spend_cap"));
       }
     }
-  } else {
+  } else if (!paid) {
     const share = opts.senders.length ? senderSharePct(net.chainId) : null;
     if (share !== null) {
       // the larger of the share and a payroll's worth of sends like this one at today's gas, never past the most
@@ -1259,6 +1283,8 @@ async function holdSpend(
       }
     }
   }
+  // a run's own gas paid for it: one that reverts comes out of that too, so no shared budget is at stake
+  if (paid) return holds;
   // what reverts, per sender (lib/relay/spendCap): every kind of send, refunds and exits too
   // where no swap floor gives them budgets of their own
   const revertPct = opts.tier === "back" && hasSwapFloor(net.chainId) ? null : revertSharePct(net.chainId);
@@ -1510,6 +1536,7 @@ async function submit(net: GloamNetwork, call: Call, opts: SubmitOpts = {}): Pro
         memo: call.kind === "memo" ? call.budget : undefined,
         senders: sendersOf(opts.sender?.()),
         extraGas: writeGas,
+        pass: opts.pass,
       }))
     );
     holds.push(await (call.kind === "memo" ? holdMemoSlot(net, call.budget) : holdNetworkSlot(net)));
@@ -1721,13 +1748,13 @@ function afterReply(task: () => Promise<void>): void {
 async function submitSpend(
   net: GloamNetwork,
   call: Extract<Call, { kind: "transfer" | "unshield" | "swap" | "swapV3" | "swapExit" | "nameClaim" | "montraLaunch" | "montraBuy" | "montraExit" | "move" | "move2" | "moveExit" }>,
-  opts: Pick<SubmitOpts, "afterDryRun" | "returning" | "onEnd" | "sender" | "screened" | "watchUntil" | "beforeBroadcast" | "landBy"> & {
+  opts: Pick<SubmitOpts, "afterDryRun" | "returning" | "onEnd" | "sender" | "screened" | "watchUntil" | "beforeBroadcast" | "landBy" | "pass"> & {
     precheck?: () => Promise<void>;
     /** What the lock is on, the nullifier unless said. */
     lockOn?: Hex;
   } = {}
 ): Promise<Hex> {
-  const { precheck, lockOn, afterDryRun, returning, sender, screened, watchUntil, beforeBroadcast, landBy } = opts;
+  const { precheck, lockOn, afterDryRun, returning, sender, screened, watchUntil, beforeBroadcast, landBy, pass } = opts;
   const isSwap = call.kind === "swap" || call.kind === "swapV3";
   // A send or cash out whose note keeps reverting on chain waits, alone, on every network,
   // so one proof can't be relayed into reverts at the relay's cost (sweep 30 November).
@@ -1793,6 +1820,7 @@ async function submitSpend(
       lock,
       beforeBroadcast,
       landBy,
+      pass,
       onSent: (sent) => recordSent(key, sent),
     });
     keep = true;
@@ -1872,7 +1900,7 @@ export async function relayTransfer(net: GloamNetwork, body: Record<string, unkn
   return submitSpend(
     net,
     { kind: "transfer", args: [proof, root, nullifier, [c0, c1]] },
-    { sender: () => sender, beforeBroadcast: hooks.beforeBroadcast, onEnd: hooks.onEnd }
+    { sender: () => sender, beforeBroadcast: hooks.beforeBroadcast, onEnd: hooks.onEnd, pass: hooks.pass }
   );
 }
 
@@ -3251,6 +3279,30 @@ async function relayEmpty(net: GloamNetwork, account: PrivateKeyAccount): Promis
     /* status is best effort */
     return false;
   }
+}
+
+/** What one relay account holds for gas on `net`, in the gas coin's 18 places (Tempo's fee token counts in millionths). */
+async function relayBalanceWei(net: GloamNetwork, account: Address): Promise<bigint> {
+  const client = relayPublicClient(net);
+  if (!isTempoChain(net.chainId)) return client.getBalance({ address: account });
+  const chosen = await client.readContract({ address: TEMPO_FEE_MANAGER, abi: tempoFeeAbi, functionName: "userTokens", args: [account] });
+  const token = chosen && chosen !== "0x0000000000000000000000000000000000000000" ? chosen : TEMPO_PATH_USD;
+  return (await client.readContract({ address: token, abi: tempoFeeAbi, functionName: "balanceOf", args: [account] })) * 10n ** 12n;
+}
+
+/** What a payroll run's gas is priced from (lib/relay/payrollGas): the gas price now, and what the relay's accounts hold for it. */
+export function relayGasState(net: GloamNetwork): { client: PublicClient; gasPrice: () => Promise<bigint>; balanceWei: () => Promise<bigint | null> } {
+  const client = relayPublicClient(net);
+  return {
+    client,
+    gasPrice: () => client.getGasPrice(),
+    balanceWei: async () => {
+      const accounts = relayerAccounts();
+      if (!accounts.length) return null;
+      const each = await Promise.all(accounts.map((a) => relayBalanceWei(net, a.address)));
+      return each.reduce((s, b) => s + b, 0n);
+    },
+  };
 }
 
 export async function relayStatus(): Promise<RelayNetworkStatus[]> {

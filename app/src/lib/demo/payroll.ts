@@ -34,6 +34,12 @@ export async function simulatePayroll(
   const emit = () => deps.onUpdate({ ...b, rows: b.rows.map((r) => ({ ...r })) });
   emit();
   await sleep(500);
+  if (b.gas?.status === "due") {
+    await sleep(1400);
+    spendDemoNotes(b.chainId, b.asset, [BigInt(b.gas.amount)]);
+    b.gas = { ...b.gas, status: "paid" };
+    emit();
+  }
   for (let i = 0; i < b.rows.length; i++) {
     const row = b.rows[i]!;
     if (row.status === "paid") continue;
