@@ -40,7 +40,7 @@ const fakeEngine = { proveSend: async (_pool, _kind, note, opts) => {
   return { relay: { action: 'transfer', chainId: net.chainId, pool: net.pool, proof: '0xaabb', root: w(50), nullifier: nf, commitments: [payment.commitment, change.commitment] },
     root: w(50), nullifier: nf, paymentCommitment: payment.commitment, payment, change, memo: w(sequence++), loadMs: 0, proveMs: 0 };
 } } as SpendEngine;
-const fakeClient = { call: async () => ({ data: '0x' }) } as unknown as PublicClient;
+const fakeClient = { readContract: async () => true } as unknown as PublicClient;
 let names = 0;
 const makePlan = () => planPrivateSend({ notes: [input(1), input(2, 3), { ...input(7, 100), chainId: 1 }, { ...input(8, 100), pool: owner }, { ...input(9, 100), asset: owner }],
   net, token, amountWei: 6n, to: '@alice', owner, engine: fakeEngine, client: fakeClient, spent: async () => new Set(),
@@ -85,12 +85,12 @@ await test('the next proof overlaps simulation but never another proof, and a fa
     proving = false;
     return proof;
   } };
-  const client = { call: async () => {
+  const client = { readContract: async () => {
     if (++calls === 1) {
       await first;
       throw new Error('simulation refused');
     }
-    return { data: '0x' };
+    return true;
   } } as unknown as PublicClient;
   const result = await planPrivateSend({ notes: [input(1), input(2, 3)], net, token, amountWei: 6n,
     to: recipient.tag, owner, engine, client, spent: async () => new Set() });
@@ -108,12 +108,12 @@ await test('a reviewed payment needs both confirmation and simulation, including
       let answer!: () => void;
       const prompt = new Promise<void>(resolve => { answer = resolve; });
       const deadline = setTimeout(() => assert.fail('confirmation waited on the simulation'), 5000);
-      const client = { call: async () => {
+      const client = { readContract: async () => {
         if (++calls === expected) {
           await prompt;
           if (outcome === 'refused') throw Error('simulation refused');
         }
-        return { data: '0x' };
+        return true;
       } } as unknown as PublicClient;
       const result = planPrivateSend({
         notes: [input(1), input(2, 3)], net, token, amountWei, to: recipient.tag,

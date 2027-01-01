@@ -153,10 +153,9 @@ function world(start: bigint[] = START) {
   const logs: { args: { memo: Hex } }[] = [];
   const pending: (() => void)[] = [];
   const client = {
-    call: async () => ({ data: '0x' }),
     getBlockNumber: async () => 100n,
     getBlock: async ({ blockNumber }: { blockNumber: bigint }) => ({ number: blockNumber, hash: w(Number(blockNumber)) }),
-    readContract: async (q: { functionName: string; args: Hex[] }) => (q.functionName === 'spent' ? spent : seen).has(q.args[0]),
+    readContract: async (q: { functionName: string; args: Hex[] }) => q.functionName === 'isKnownRoot' || (q.functionName === 'spent' ? spent : seen).has(q.args[0]),
     getTransactionReceipt: async ({ hash }: { hash: Hex }) => {
       const status = receipts.get(hash);
       if (status) return { blockNumber: 100n, status };

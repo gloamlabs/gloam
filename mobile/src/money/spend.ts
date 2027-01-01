@@ -101,19 +101,24 @@ export function relayCallData(body: RelayBody): Hex {
   return encodeFunctionData({ abi: spendAbi, functionName: 'unshield', args: [body.proof, body.root, body.nullifier, body.asset, body.to, BigInt(body.amount)] });
 }
 
+/** Whether a planned spend can go ahead, as far as it can be asked before its notes are saved. */
 export type DryRun = { ok: boolean; detail: string | null };
 
-/** Simulates a relayed spend, read only. Transfer/unshield authorization is in
- * the proof, not msg.sender. Do not supply the user's account: some RPCs charge
- * simulated gas against it and reject a gasless recipient before checking the
- * proof. Deposits have a separate, sender-dependent simulation path. */
-export async function dryRun(client: PublicClient, pool: Address, body: RelayBody): Promise<DryRun> {
+const rootAbi = [{ type: 'function', name: 'isKnownRoot', stateMutability: 'view', inputs: [{ type: 'bytes32' }], outputs: [{ type: 'bool' }] }] as const;
+
+/**
+ * Checks a planned spend before it is shown, and shows it to nobody: the vault is asked only
+ * about the tree root its proof was made against, which everybody's spends share. The call
+ * itself is never run on a public node. Its proof is all it takes to send it, so a node could,
+ * while the change is only in memory, and the change would be gone with the app. The relay
+ * runs it once the new notes are saved, and refuses it there if it would fail.
+ */
+export async function checkSpend(client: PublicClient, pool: Address, root: Hex): Promise<DryRun> {
   try {
-    await client.call({ to: pool, data: relayCallData(body) });
-    return { ok: true, detail: null };
-  } catch (e) {
-    const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0];
-    return { ok: false, detail: msg };
+    const known = await client.readContract({ address: pool, abi: rootAbi, functionName: 'isKnownRoot', args: [root] });
+    return known ? { ok: true, detail: null } : { ok: false, detail: 'The vault moved on while this was made. Try again.' };
+  } catch {
+    return { ok: false, detail: "The network didn't answer. Try again in a moment." };
   }
 }
 
@@ -415,12 +420,12 @@ async function prepareSend(p: SendInput) {
   const now = p.now ?? Date.now();
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
   const plan = { net: p.net, token: p.token, amountWei: p.amountWei, payee, spends, proof, change, link: null, owner: p.owner };
-  return { plan, check: dryRun(client, p.net.pool, proof.relay) };
+  return { plan, check: checkSpend(client, p.net.pool, proof.relay.root) };
 }
 
-// The last read-only simulation is already running. Join it with the
+// The last read-only check is already running. Join it with the
 // user's local confirmation, never with a write, backup or broadcast.
-// A cancelled prompt must not leave an outstanding simulation on retry.
+// A cancelled prompt must not leave an outstanding check on retry.
 async function finishCheck(check: Promise<DryRun>, parts: PreparedSend[], confirm?: SendInput['confirmPrepared']) {
   if (!confirm) return check;
   const [simulation, approval] = await Promise.allSettled([check, confirm(parts)]);
@@ -434,7 +439,7 @@ export async function planSend(p: SendInput): Promise<SendPlan> {
   return { ...plan, dryRun: await finishCheck(check, [plan], p.confirmPrepared) };
 }
 
-/** One proof at a time on the phone. While the RPC simulates it, prepare
+/** One proof at a time on the phone. While the network checks it, prepare
  * the next part. Preserve order and wait for every result before review. */
 export async function planSendParts(inputs: SendInput[]): Promise<SendPlan[]> {
   const parts: SendPlan[] = [];
@@ -500,7 +505,7 @@ export async function planLink(p: {
     change,
     link: { body: proof.claimBody, url: claimUrl(proof.claimBody) },
     owner: p.owner,
-    dryRun: await dryRun(client, p.net.pool, proof.relay),
+    dryRun: await checkSpend(client, p.net.pool, proof.relay.root),
   };
 }
 
@@ -862,7 +867,7 @@ export async function planCashOut(p: {
   if (BigInt(spends.amountWei) === p.amountWei && !spends.fundsProofAt) {
     const unshield = await p.engine.proveCashOut(poolOf(p.net), spendNoteOf(spends), to, extra);
     const fee = { bps: unshield.fee.bps, fee: BigInt(unshield.fee.fee), receives: BigInt(unshield.fee.receives) };
-    return { net: p.net, token: p.token, amountWei: p.amountWei, to, spends, fee, mode: 'whole', unshield, split: null, dryRun: await dryRun(client, p.net.pool, unshield.relay) };
+    return { net: p.net, token: p.token, amountWei: p.amountWei, to, spends, fee, mode: 'whole', unshield, split: null, dryRun: await checkSpend(client, p.net.pool, unshield.relay.root) };
   }
   const [bps, proof] = await Promise.all([
     readFeeBps(client, p.net.pool),
@@ -881,7 +886,7 @@ export async function planCashOut(p: {
     mode: 'split',
     unshield: null,
     split: { proof, piece, change },
-    dryRun: await dryRun(client, p.net.pool, proof.relay),
+    dryRun: await checkSpend(client, p.net.pool, proof.relay.root),
   };
 }
 
@@ -998,7 +1003,7 @@ export async function planSecure(p: { received: PhoneNote; net: MoneyNetwork; ow
   const now = p.now ?? Date.now();
   const fresh = keepNote(proof.payment, p.net, `swp-${now}`, p.owner, now, p.received.note ? { note: p.received.note } : {});
   const client = p.client ?? clientFor(p.net);
-  return { net: p.net, received: p.received, proof, fresh, dryRun: await dryRun(client, p.net.pool, proof.relay) };
+  return { net: p.net, received: p.received, proof, fresh, dryRun: await checkSpend(client, p.net.pool, proof.relay.root) };
 }
 
 export async function executeSecure(plan: SecurePlan, deps: SpendDeps): Promise<{ hash: Hex }> {

@@ -28,7 +28,7 @@ import type { EngineAnswer, NameClaimFields, PoolRef, SpendNote } from './prover
 import {
   SpendRefused,
   cashOutFeeOf,
-  dryRun as dryRunRelay,
+  checkSpend,
   maybeSent,
   mustSend,
   pickNote,
@@ -173,6 +173,7 @@ function kept(made: { secret: Hex; commitment: Hex; nullifier: Hex; amountWei: s
   };
 }
 
+/** A claim's refund call, run as it is now. Its note is saved already, and it can only put that note in the vault. */
 async function dryRunCall(client: PublicClient, to: Address, data: Hex, from: Address): Promise<DryRun> {
   try {
     await client.call({ account: from, to, data });
@@ -212,12 +213,12 @@ export async function planNameClaim(p: {
   // A note that backed a proof of funds moves first (the split path with no change): its nullifier is in that proof.
   if (BigInt(spends.amountWei) === p.quote.noteWei && !spends.fundsProofAt) {
     const proof = await p.engine.proveNameClaim(poolOf(net), spendNoteOf(spends), claim);
-    return { ...base, mode: 'whole', proof, split: null, dryRun: await dryRunCall(client, proof.wallet.to, proof.wallet.data, p.owner) };
+    return { ...base, mode: 'whole', proof, split: null, dryRun: await checkSpend(client, net.pool, proof.relay.spend.root) };
   }
   const proof = await p.engine.proveSend(poolOf(net), 'self', spendNoteOf(spends), { amountPayWei: p.quote.noteWei });
   const piece = kept(proof.payment, net, `cut-${now}`, p.owner, now);
   const change = BigInt(proof.change.amountWei) > 0n ? kept(proof.change, net, `chg-${now}`, p.owner, now) : null;
-  return { ...base, mode: 'split', proof: null, split: { proof, piece, change }, dryRun: await dryRunRelay(client, net.pool, proof.relay) };
+  return { ...base, mode: 'split', proof: null, split: { proof, piece, change }, dryRun: await checkSpend(client, net.pool, proof.relay.root) };
 }
 
 /** On a name claim's refund note (nmr- ids): the claim it was made for (web NameClaimRefundInfo), plus its escrow. */

@@ -97,10 +97,10 @@ function world() {
     } else log(hash, encodeEventTopics({ abi: EVENTS, eventName: 'Unshielded', args: { nullifier: body.nullifier as Hex, asset: usdc.address, to: body.to as Hex } }), encodeAbiParameters([{ type: 'uint256' }], [BigInt(body.amount as string)]));
   };
   const client = {
-    call: async () => ({ data: '0x' }),
     getBlockNumber: async () => HEAD + 2n,
     getLogs: async () => logs,
     readContract: async (q: { functionName: string; args?: Hex[] }) => {
+      if (q.functionName === 'isKnownRoot') return true;
       if (q.functionName === 'commitmentSeen') return seen.has(q.args![0]!);
       if (/fee/i.test(q.functionName)) return 0;
       throw new Error(`unexpected read ${q.functionName}`);

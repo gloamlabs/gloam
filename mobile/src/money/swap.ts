@@ -19,7 +19,7 @@ import { clientFor, vaultAbi } from './deposit';
 import type { EngineAnswer, SwapStop } from './prover/types';
 import {
   SpendRefused,
-  dryRun,
+  checkSpend,
   keepNote,
   mustSend,
   pickNote,
@@ -124,17 +124,6 @@ export type SwapPlan = {
   trip?: TripPaid;
 };
 
-/** The router's swap call, run as it is now (eth_call): the proofs are the authorization, so any sender gives the same answer. */
-async function dryRunSwap(client: PublicClient, swap: EngineAnswer['proveSwap']): Promise<DryRun> {
-  try {
-    // No sender named (spend.ts dryRun): some nodes charge the call's gas to it, and a wallet with none would read as a refusal.
-    await client.call({ to: swap.wallet.to, data: swap.wallet.data });
-    return { ok: true, detail: null };
-  } catch (e) {
-    return { ok: false, detail: (e instanceof Error ? e.message : String(e)).split('\n')[0] };
-  }
-}
-
 export async function planSwap(p: {
   notes: PhoneNote[];
   net: MoneyNetwork;
@@ -157,12 +146,12 @@ export async function planSwap(p: {
   // A note that backed a proof of funds moves first (the split path with no change): its nullifier is in that proof.
   if (BigInt(spends.amountWei) === p.amountWei && !spends.fundsProofAt) {
     const swap = await p.engine.proveSwap(poolOf(p.net), spendNoteOf(spends), p.to.address, p.quote.id);
-    return { ...base, mode: 'whole', swap, split: null, dryRun: await dryRunSwap(client, swap) };
+    return { ...base, mode: 'whole', swap, split: null, dryRun: await checkSpend(client, p.net.pool, (swap.relay.spend as { root: Hex }).root) };
   }
   const proof = await p.engine.proveSend(poolOf(p.net), 'self', spendNoteOf(spends), { amountPayWei: p.amountWei });
   const piece = keepNote(proof.payment, p.net, `cut-${now}`, p.owner, now);
   const change = BigInt(proof.change.amountWei) > 0n ? keepNote(proof.change, p.net, `chg-${now}`, p.owner, now) : null;
-  return { ...base, mode: 'split', swap: null, split: { proof, piece, change }, dryRun: await dryRun(client, p.net.pool, proof.relay) };
+  return { ...base, mode: 'split', swap: null, split: { proof, piece, change }, dryRun: await checkSpend(client, p.net.pool, proof.relay.root) };
 }
 
 /** The phone's record of a swap that landed: history only, no secret, never counted. */
