@@ -38,7 +38,6 @@ function Shell() {
     <>
       <AuthSync />
       <AccountBookSync />
-      <AccountBookSync />
       {/* The stack owns the status bar on iOS (view-controller based), so its style is set here, from the app's appearance. */}
       <Stack screenOptions={{ headerShown: false, animation: 'fade', contentStyle: { backgroundColor: p.bg }, statusBarStyle: scheme === 'dark' ? 'light' : 'dark' }} />
       <TabBar />
