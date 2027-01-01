@@ -920,6 +920,8 @@ ok(!/\u2014/.test(bridgeIn.SOLANA_BRIDGE_PRIVACY_NOTE) && /public/.test(bridgeIn
     }
     return realFetch(input, init);
   }) as typeof fetch;
+  // The route as it is while deposits are open; selftest-deposits-pause checks it paused.
+  (await import("../src/lib/depositsPause")).DEPOSIT_PAUSE.all = false;
   const route = await import("../src/app/api/bridge/solana/route");
   let ip = 10;
   const post = (body: Record<string, unknown>) =>

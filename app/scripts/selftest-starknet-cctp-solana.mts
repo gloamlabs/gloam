@@ -156,6 +156,8 @@ const event = new PublicKey("Evnt111111111111111111111111111111111111111");
 
 /* ------------------------------------------------------------------ the route's refusals (nothing built) */
 {
+  // The route as it is while deposits are open; selftest-deposits-pause checks it paused.
+  (await import("../src/lib/depositsPause")).DEPOSIT_PAUSE.all = false;
   const route = await import("../src/app/api/starknet/cctp/solana/route");
   const post = async (body: unknown, headers: Record<string, string> = {}) =>
     (await route.POST(new Request("https://www.gloam.trade/api/starknet/cctp/solana", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": "198.51.100.60", "sec-fetch-site": "same-origin", "content-type": "application/json", ...headers } }))).status;

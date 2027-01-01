@@ -29,6 +29,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNetwork } from "./NetworkProvider";
 import { useDemo } from "@/lib/demo";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { ringsAmount } from "@/lib/solanaRings/amount";
 import { RINGS_PROXY_PATHS, SOLANA_CLAIM_LINKS_ENABLED, SOLANA_RINGS_ENABLED, SOLANA_RINGS_NETWORK, ringsAssets, ringsBalancesFrom, walletChain, type RingsAsset, type RingsNetwork } from "@/lib/solanaRings/config";
 import type { PublicSendQuote, RelayStatus, RingsSession } from "@/lib/solanaRings/client";
@@ -761,6 +762,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
           demoMoves.push({ kind: "add", asset, amount, signature, at: Date.now() });
           return signature;
         }
+        if (allDepositsPaused(network !== "mainnet")) throw new Error(DEPOSITS_PAUSED_MESSAGE);
         const s = sessionRef.current;
         if (!s) throw new Error("Open your private account first.");
         const l = await lib();
@@ -782,7 +784,7 @@ export function SolanaAccountProvider({ children }: { children: ReactNode }) {
         return sig;
       });
     },
-    [main, run, demo, readPublic, demoBal, demoMoves]
+    [main, run, demo, network, readPublic, demoBal, demoMoves]
   );
 
   const spend = useCallback(

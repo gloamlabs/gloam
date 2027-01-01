@@ -140,6 +140,8 @@ const post = (url: string, body: unknown, ip = "203.0.113.7") =>
   assert.equal(paused.status, 409, "deposits paused: a private bring-in is refused");
   assert.equal(seen.length, 0, "and nothing was read or ordered");
   process.env.NEXT_PUBLIC_DEPOSITS_OPEN = "1";
+  // From here on, the routes as they are while deposits are open.
+  (await import(`${APP}/src/lib/depositsPause.ts`)).DEPOSIT_PAUSE.all = false;
 
   seen.length = 0;
   const blocked = await proute.POST(post("http://x/api/bridge/private", { ...common, recipient: ofacEvm, sender: "11111111111111111111111111111112" }, "198.51.100.3"));

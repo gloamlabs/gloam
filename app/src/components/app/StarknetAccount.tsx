@@ -29,6 +29,7 @@ import { connectExtension, extensionNetwork, type NativeSession, type Extension 
 import { useSignMessage } from "wagmi";
 import { useNetwork } from "./NetworkProvider";
 import { useAppAccount } from "@/lib/demo";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
 import { STARKNET_ENABLED, STARKNET_NETWORK, STARKNET_PROXY_PATHS, type StarknetToken } from "@/lib/starknetPrivacy/config";
 import type { StarknetRelayInfo, StarknetSession } from "@/lib/starknetPrivacy/session";
@@ -823,6 +824,8 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       const t = token;
       const info = cctp;
       if (!s || !t || !info?.on) return null;
+      // Deposits paused (lib/depositsPause): no new one starts. One already sent is finished as usual.
+      const starts = "burn" in plan && allDepositsPaused(STARKNET_NETWORK !== "mainnet");
       const lead = "burn" in plan ? plan.sourceSteps : [];
       // From the source, onto Starknet, into the private balance.
       const route: StarknetRoute = {
@@ -841,6 +844,7 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
             setPendingBringIns(c.pendingBringIns(s.address));
           };
           let p: PendingBringIn;
+          if (starts) throw new Error(DEPOSITS_PAUSED_MESSAGE);
           if ("burn" in plan) {
             // Kept as soon as it is sent, and again once it is done: a closed tab picks it up here.
             p = await plan.burn(step, keep);
@@ -942,7 +946,10 @@ export function StarknetAccountProvider({ children }: { children: ReactNode }) {
       add: (amount, opts) =>
         move(
           "add",
-          (s, t, step) => s.add(t, amount, step, { free: opts?.free === true }),
+          async (s, t, step) => {
+            if (allDepositsPaused(STARKNET_NETWORK !== "mainnet")) throw new Error(DEPOSITS_PAUSED_MESSAGE);
+            return s.add(t, amount, step, { free: opts?.free === true });
+          },
           // What reached the private balance: the fee comes out of what is added (none on the free one).
           (s, t) => {
             const fee = opts?.free ? 0n : (s.feeFor(t)?.amount ?? 0n);

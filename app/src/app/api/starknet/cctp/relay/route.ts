@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAddress } from "viem";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { STARKNET_ENABLED } from "@/lib/starknetPrivacy/config";
 import { isStarknetAccountValue, starknetCctp } from "@/lib/starknetPrivacy/cctp";
@@ -34,6 +35,8 @@ export async function POST(req: Request) {
   if (site && site !== "same-origin") return refuse(403, "Forbidden.");
   const cctp = starknetCctp(serverConfig().network);
   if (!cctp) return refuse(503, "Bringing money in to Starknet isn't on here.");
+  // Deposits paused (lib/depositsPause): no new order; one on its way is finished through /api/starknet/cctp.
+  if (allDepositsPaused(serverConfig().network !== "mainnet")) return refuse(409, DEPOSITS_PAUSED_MESSAGE);
   const rate = await hitRateLimit(clientIp(req), "sn-cctp-relay", RATE_LIMIT);
   if (!rate.allowed) return refuse(429, "Too many tries. Wait a minute.");
 

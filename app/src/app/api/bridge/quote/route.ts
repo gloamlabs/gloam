@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { formatUnits, isAddress, parseUnits } from "viem";
+import { DEPOSITS_PAUSED_MESSAGE, allDepositsPaused } from "@/lib/depositsPause";
 import { clientIp, hitRateLimit } from "@/lib/mcpRemote/rateLimit";
 import { getNetwork, isNetworkKey } from "@/lib/networks";
 import {
@@ -69,6 +70,8 @@ export async function POST(req: Request) {
   // `null`, a number or an array is valid JSON but not the details
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fail(400, "Send the details as JSON.");
   const body = parsed as Record<string, unknown>;
+  // Deposits paused (lib/depositsPause): this route only brings money to a mainnet, so nothing is quoted.
+  if (allDepositsPaused(false)) return fail(409, DEPOSITS_PAUSED_MESSAGE);
 
   // A swap price only when the chain asked is this network's own swap source (as resolved
   // below); anything else is a deposit-address quote, under its own tighter bucket.

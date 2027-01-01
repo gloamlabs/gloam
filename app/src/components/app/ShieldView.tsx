@@ -39,6 +39,7 @@ import { SPONSOR_CHAINS } from "@/lib/embeddedGas";
 import { EMBEDDED_CONNECTOR_ID } from "@/lib/embeddedWallet";
 import { feeInStablecoin } from "@/lib/walletOn";
 import { softVaultGo } from "@/lib/vaultSoftNav";
+import { DepositsPausedNote } from "./DepositsPausedNote";
 import { MoneyElsewhere, MoneyLanded, WalletAddressToFund } from "./FirstDeposit";
 import { hasCoingeckoMarks, useCoingeckoMarks } from "@/hooks/useCoingeckoMarks";
 import { lacksGasFunds, surelyNotSent, walletErrorForPeople } from "@/lib/walletErrors";
@@ -80,7 +81,7 @@ import { faucetFor } from "@/lib/faucet";
 import { TempoFaucetButton } from "./TempoFaucetButton";
 import { BackupStep, useBackupGate } from "./RecoveryPanel";
 import { keepStorage } from "@/lib/backupGate";
-import { DEPOSITS_PAUSED_MESSAGE, DEPOSITS_PAUSED_TITLE, depositsPaused } from "@/lib/depositsPause";
+import { DEPOSITS_PAUSED_MESSAGE, depositsPaused } from "@/lib/depositsPause";
 import { FitText } from "@/components/ui/FitText";
 import { FlowProgress, SentCheck } from "./FlowProgress";
 
@@ -1357,12 +1358,7 @@ export function ShieldView() {
 
           {/* titled by the page (Add funds), and the form says from where to where itself */}
           <h2 className="gl-action-title t-title text-foreground">Add privately</h2>
-          {paused && (
-            <p role="status" className="mt-3 text-[13.5px] text-mute">
-              <span className="font-medium text-foreground">{DEPOSITS_PAUSED_TITLE}.</span> Your private balance,
-              payments and cash out work as usual.
-            </p>
-          )}
+          {paused && <DepositsPausedNote />}
 
           {/* `waiting`: said only on the network and wallet it landed in */}
           {waiting && landed?.id === assetChoice && !working && !showSuccess && <MoneyLanded symbol={symbol} />}

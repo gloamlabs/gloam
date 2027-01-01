@@ -160,6 +160,8 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 }
 
 /* ------------------------------------------------------------------ the route */
+// The route as it is while deposits are open; selftest-deposits-pause checks it paused.
+(await import("../src/lib/depositsPause")).DEPOSIT_PAUSE.all = false;
 const route = await import("../src/app/api/starknet/cctp/relay/route");
 const realFetch = globalThis.fetch;
 let relayAnswer: { status: number; body: unknown } = { status: 200, body: RH_QUOTE };

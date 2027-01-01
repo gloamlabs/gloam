@@ -149,6 +149,8 @@ function useRedis(on: boolean) {
 await test("swap prices: the bridge panel and the MCP's private swap quote count in separate buckets", async () => {
   useRedis(true);
   const { SWAP_SOURCES } = await import("../src/lib/bridge");
+  // The route as it is while deposits are open; selftest-deposits-pause checks it paused.
+  (await import("../src/lib/depositsPause")).DEPOSIT_PAUSE.all = false;
   const quote = await import("../src/app/api/bridge/quote/route");
   const { callTool } = await import("../src/lib/mcpRemote/tools");
   const swapChain = Object.values(SWAP_SOURCES)[0]!.id;

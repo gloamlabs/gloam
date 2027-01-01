@@ -44,6 +44,7 @@ import {
 } from "@/lib/bridge";
 import { prepareBridgeNote, settleBridgeNote } from "@/lib/bridgePrivate";
 import { useAppBalance, useAppSendTransaction, useAppTxReceipt, useDemo } from "@/lib/demo";
+import { depositsPaused } from "@/lib/depositsPause";
 import { MAINNET_ENABLED, type GloamChainId } from "@/lib/networks";
 import { originChain } from "@/lib/originChains";
 import { useVaultStatus } from "@/lib/passkey";
@@ -263,7 +264,8 @@ export function SwapToStableButton({ recipient, onArrived }: { recipient?: strin
   const { network } = useNetwork();
   const swap = swapSource(network);
   const [open, setOpen] = useState(false);
-  if (!swap || !recipient) return null;
+  // It goes through the bridge and can add privately: off while deposits are paused (lib/depositsPause).
+  if (!swap || !recipient || depositsPaused(network)) return null;
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className="btn btn-ghost btn-sm">

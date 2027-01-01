@@ -32,6 +32,7 @@ import {
   walletNameProblem,
   type WalletListState,
 } from "@/lib/embeddedWallet";
+import { depositsPaused } from "@/lib/depositsPause";
 import { networkName } from "@/lib/networks";
 import { getActiveTurnkeyAccount, onEmbeddedSheetRequest, setEmbeddedNeedsWallet } from "@/lib/turnkeyBridge";
 import { claimWaiting, goToClaim, onClaimWaiting } from "@/lib/claimLinkStore";
@@ -41,6 +42,7 @@ import { autoRestoreSyncing } from "@/lib/autoRestore";
 import { useAutoRestoreStatus } from "@/hooks/useAutoRestoreStatus";
 import { subscribeToUpdates } from "@/lib/updatesClient";
 import { NEW_WALLET_ACCOUNTS } from "@/lib/turnkeySolana";
+import { DepositsPausedNote } from "./DepositsPausedNote";
 import { useNetwork } from "./NetworkProvider";
 import { useShownAccount } from "./AccountScope";
 import { Spinner } from "@/components/ui/Spinner";
@@ -487,6 +489,7 @@ export function WalletSheet({
             chainId={network.chainId}
             coin={network.chain.nativeCurrency.symbol}
             bridge={bridgeVisible(network)}
+            paused={depositsPaused(network)}
             showAddress={showAddress}
             onShowAddress={onShowAddress}
             onLeave={onClose}
@@ -668,6 +671,7 @@ function FundingStep({
   chainId,
   coin,
   bridge,
+  paused,
   showAddress,
   onShowAddress,
   onLeave,
@@ -681,6 +685,8 @@ function FundingStep({
   chainId: number;
   coin: string;
   bridge: boolean;
+  /** Deposits are paused (lib/depositsPause): only the ways in that aren't a deposit are offered. */
+  paused: boolean;
   showAddress: boolean;
   onShowAddress: () => void;
   onLeave: () => void;
@@ -728,6 +734,7 @@ function FundingStep({
       <p className="text-[13.5px] leading-relaxed text-mute">
         Your wallet is ready on {where}.
       </p>
+      {paused && <DepositsPausedNote className="mt-2" />}
       <ul className="mt-4 grid gap-1">
         <FundRow href="/app/vault?tab=move&mode=receive" title="Claim a payment link" onGo={onLeave}>
           Open a link someone sent you, or paste it in Receive. No gas needed.
@@ -735,11 +742,12 @@ function FundingStep({
         <FundRow href="/app/vault?tab=move&mode=receive" title="Receive a private payment" onGo={onLeave}>
           Share your Gloam address. Payments land in your private balance, with no gas needed.
         </FundRow>
-        {bridge && (
+        {bridge && !paused && (
           <FundRow href="/app/vault?tab=shield&bridge=open" title="Bring money from another chain" onGo={onLeave}>
             From a Solana wallet it goes straight into your private balance. From other chains it lands here first.
           </FundRow>
         )}
+        {!paused && (
         <li>
           <button
             type="button"
@@ -757,6 +765,7 @@ function FundingStep({
           </button>
           {showAddress && address && <AddressPanel address={address} fees={fees} onLeave={onLeave} />}
         </li>
+        )}
       </ul>
 
       {backup && (
