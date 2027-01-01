@@ -5,6 +5,7 @@ import { clientIp } from "@/lib/mcpRemote/rateLimit";
 import { afterRelaySend, bindRelaySpend, relayFlowOf, unbindRelaySpend, type BoundSpend } from "@/lib/partnerAttribution";
 import { FeeReportError, feeProblem, readPartnerFee, settleFeeAfterSend } from "@/lib/partnerFees";
 import { resolveLinkCode } from "@/lib/partnerLinks";
+import { gasPassOf } from "@/lib/relay/payrollGas";
 import { countSentMove, relayClientOf, type RelayMove } from "@/lib/relayClients";
 import {
   RelayError,
@@ -65,6 +66,10 @@ export async function GET() {
  * send is out, the code is bound to the transaction's hash, and the transaction is
  * counted when it lands, after the response (lib/partnerAttribution). None of
  * this ever fails or delays a send.
+ *
+ * A transfer of a payroll run that paid its own gas may carry { gasPass: { tx, token } }, from
+ * /api/relay/payroll-gas: it is held against what was paid, not the hourly limit everyone
+ * shares. A pass that isn't real changes nothing.
  *
  * A transfer that is a partner's interface fee carries { partnerFee: { code, kind,
  * asset, amount } } instead (lib/partnerFees): the partner behind the live code,
@@ -127,7 +132,8 @@ export async function POST(req: Request) {
     let hash: `0x${string}`;
     switch (body.action) {
       case "transfer": {
-        hash = await relayTransfer(vaultNetwork(net, body.pool), body, requester, hooks);
+        // a payroll run that paid its own gas is held against that (lib/relay/payrollGas)
+        hash = await relayTransfer(vaultNetwork(net, body.pool), body, requester, { ...hooks, pass: await gasPassOf(net, body.gasPass) });
         if (partnerFee) {
           const sent = hash;
           const f = partnerFee;

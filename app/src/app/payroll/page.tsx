@@ -43,8 +43,9 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
     q: "What does it cost?",
     a: (
       <>
-        Paying people is free. Someone who cashes out to a normal wallet pays {CASH_OUT_FEE_PERCENT}. You pay the
-        network&apos;s own fee when you add money.
+        The network cost of sending the run. You see it before you pay, and it comes out of your private balance. It
+        includes about 20% in case the network&apos;s price moves. Someone who cashes out to a normal wallet pays{" "}
+        {CASH_OUT_FEE_PERCENT}.
       </>
     ),
   },

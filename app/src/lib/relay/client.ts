@@ -8,6 +8,7 @@ import { getRhPublicClient } from "@/lib/rhClient";
 import { receiptPollMs } from "@/lib/receiptPoll";
 import { readDemo } from "@/lib/demoFlag";
 import { demoRelay, demoRelayStatus, demoWaitForTx } from "@/lib/demo/chain";
+import type { GasPass } from "@/lib/payrollGas";
 import type { EscrowKey, PoolKey } from "@/lib/vaultSwap";
 import type { MontraBuyJson, MontraEscrowKey, MontraLaunchJson } from "@/lib/montra";
 
@@ -144,6 +145,8 @@ export async function relayTransfer(p: {
   commitments: readonly [Hex, Hex];
   /** A partner's link code: the relay counts the payment to them once it lands (lib/partnerAttribution). */
   partnerCode?: string;
+  /** A payroll run's receipt for its gas (lib/payrollGas): the payment is held against what the run paid. */
+  gasPass?: GasPass;
   /** This transfer is a partner's interface fee (lib/partnerFees): counted as charged once it lands. */
   partnerFee?: { code: string; kind: "private_payment" | "cash_out" | "deposit"; asset: Address; amount: string };
 }): Promise<Hex> {

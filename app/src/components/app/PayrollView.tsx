@@ -23,6 +23,8 @@ import { ApprovalsCard } from "./payroll/ApprovalsCard";
 import { useApprovalCheck, usePayrollApprovals } from "./payroll/usePayrollApprovals";
 import type { ApprovalAsk } from "@/lib/payrollApprovalStore";
 import { nameChangeMessage, usePayrollNames } from "./payroll/usePayrollNames";
+import { usePayrollGas } from "./payroll/usePayrollGas";
+import { payrollGasDeps } from "@/lib/payrollGasRun";
 import { PayrollImport, type ImportedList } from "./payroll/PayrollImport";
 import { BooksDialog } from "./payroll/BooksDialog";
 import { RelayToggle } from "./RelayToggle";
@@ -74,6 +76,8 @@ import {
   loadBatches,
   newBatch,
   parsePayrollCsv,
+  gasAmountText,
+  relayTooSmallMessage,
   runNetwork,
   runPayroll,
   saveBatch,
@@ -443,18 +447,6 @@ export function PayrollView() {
   const badCount = parsed.rows.length - validRows.length;
   const total = draftTotal(parsed.rows);
   const directCount = validRows.filter((r) => r.kind === "gloam").length;
-  // The deposit to add is rounded up to whole cents for a stablecoin (0.000001 ETH
-  // otherwise), so a stablecoin shortfall shows exactly at two places; 0.01 ETH steps asked for too much.
-  const plan = useMemo(
-    () =>
-      fundingPlan(
-        validRows.map((r) => r.amount!),
-        bal.entries,
-        10n ** BigInt(Math.max(assetDecimals(asset) - summaryDecimals(asset), 0))
-      ),
-    [validRows, bal.entries, asset]
-  );
-  const coverage = total > 0n ? Math.min(1, Number((bal.total * 1000n) / total) / 1000) : 0;
 
   async function loadFile(f: File | undefined) {
     if (!f) return;
@@ -517,6 +509,22 @@ export function PayrollView() {
   const relayStatus = relayReady ? relayCheck.status : null;
   const relayAvailable = relayReady && (Boolean(demo) || Boolean(relayStatus?.enabled));
   const relayOn = relayAvailable && relayCheck.on;
+  // ---------------------------------------------------------------- cost and cover
+  // A run the relay sends pays its own gas (lib/payrollGas), out of the same balance and before anyone is paid.
+  // The recording demo plays a live network, so it shows the cost too. Testnet runs pay none.
+  const gas = usePayrollGas({ chainId: network.chainId, asset, people: validRows.length, on: relayOn && (Boolean(demo) || !network.testnet) });
+  const gasDue = gas.state === "ready" ? (gas.amount ?? 0n) : 0n;
+  // The deposit to add is rounded up to whole cents for a stablecoin (0.000001 ETH
+  // otherwise), so a stablecoin shortfall shows exactly at two places; 0.01 ETH steps asked for too much.
+  const plan = useMemo(() => {
+    const amounts = validRows.map((r) => r.amount!);
+    return fundingPlan(
+      gasDue > 0n ? [gasDue, ...amounts] : amounts,
+      bal.entries,
+      10n ** BigInt(Math.max(assetDecimals(asset) - summaryDecimals(asset), 0))
+    );
+  }, [validRows, gasDue, bal.entries, asset]);
+  const coverage = total > 0n ? Math.min(1, Number((bal.total * 1000n) / (total + gasDue)) / 1000) : 0;
   useEffect(() => {
     let live = true;
     const chainId = network.chainId;
@@ -632,6 +640,12 @@ export function PayrollView() {
           ? `Switch your wallet to ${network.label}, or turn on Hide my wallet.`
           : relayOn && relayStatus?.gasHigh
             ? gasHighMessage(network.label)
+          : gas.state === "ready" && gas.most !== null && validRows.length > gas.most
+            ? relayTooSmallMessage(gas.most, network.label)
+          : gas.state === "failed"
+            ? gas.why
+          : gas.state === "loading"
+            ? "Reading the network cost…"
           : treeLoading
             ? "Syncing your private balance…"
             : null;
@@ -752,6 +766,8 @@ export function PayrollView() {
         waitForTx: (h: Hex) => waitForTx(h, undefined, runClient),
         onUpdate: (b) => setActive(b),
         shouldStop: () => stopRef.current,
+        // sent by the relay: the run pays its gas first, out of the private balance
+        ...(useRelay && runNet && !runNet.testnet ? { gas: payrollGasDeps(runNet, batch.asset, batch.employer) } : {}),
         // approvals on: nothing new is proven or sent without a listed approver's signature on this run
         ...(approvals.gate ? { approval: approvals.gate } : {}),
       });
@@ -819,6 +835,8 @@ export function PayrollView() {
           schedule: loaded && fromSchedule ? fromSchedule : undefined,
         });
       }
+      // what the page showed is what the run may pay (lib/payroll payRunGas)
+      if (relayOn && gasDue > 0n) batch.gas = { amount: gasDue.toString(), status: "due" };
       if (!demo) await saveBatch(batch);
       if (batch.approval) await approvals.cancelAsk(batch.id).catch(() => undefined);
     } catch {
@@ -1142,7 +1160,9 @@ export function PayrollView() {
                             ? `Paying ${current.name}`
                             : remaining === 0
                               ? "Finishing up…"
-                              : "Starting…"
+                              : b.gas?.status === "due"
+                                ? "Paying the network cost"
+                                : "Starting…"
                           : b.status === "needs_funds"
                             ? "Paused, add money to continue"
                             : "Paused"}
@@ -1220,6 +1240,25 @@ export function PayrollView() {
             <dl className="mt-5 divide-y divide-line border-y border-line text-[13.5px]">
               <Line k="Paid" v={`${paid.length} of ${b.rows.length}`} />
               <Line k="Sent by" v={b.relay ? "Gloam, wallet hidden" : "Your wallet"} />
+              {b.gas && (
+                <Line
+                  k="Network cost"
+                  v={
+                    b.gas.status === "paid" && b.gas.txHash && !demo ? (
+                      <a
+                        href={network.explorerTx(b.gas.txHash)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline decoration-line underline-offset-4 transition-colors hover:decoration-foreground"
+                      >
+                        {gasAmountText(b.gas.amount, b.asset)} {opt.symbol}
+                      </a>
+                    ) : (
+                      `${gasAmountText(b.gas.amount, b.asset)} ${opt.symbol}`
+                    )
+                  }
+                />
+              )}
               {approvals.on && b.approval?.reply.decision === "approve" && (
                 <Line k="Approved by" v={approvals.labelFor(b.approval.reply.approver)} />
               )}
@@ -1242,7 +1281,7 @@ export function PayrollView() {
                 k="The public sees"
                 v={
                   <span className="inline-flex items-center gap-2 text-mute">
-                    {b.rows.length} private transfers
+                    {b.rows.length} private transfers{b.gas ? " and the network cost" : ""}
                   </span>
                 }
               />
@@ -1865,6 +1904,19 @@ export function PayrollView() {
                 </>
               ) : (
                 <>
+                  {gas.state !== "none" && !(gas.state === "ready" && gas.amount === null) && (
+                    <div className="mb-3 border-b border-line pb-3">
+                      <div className="flex items-center justify-between gap-3 text-[13px]">
+                        <span className="text-mute">Network cost</span>
+                        <span className={`tnum ${gas.state === "ready" ? "text-foreground" : "text-mute"}`}>
+                          {gas.state === "ready" ? `${gasAmountText(gasDue, asset)} ${token.symbol}` : gas.state === "loading" ? "Reading…" : "Not read yet"}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-[12.5px] leading-relaxed text-mute">
+                        Paid first, from your private balance. The public sees this amount, not your wallet.
+                      </p>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-3 text-[13px]">
                     <span className="text-mute">Private balance</span>
                     <span className="tnum text-foreground">
