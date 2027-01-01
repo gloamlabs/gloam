@@ -1093,6 +1093,8 @@ export function PayrollView() {
     const remaining = b.rows.filter((r) => r.status !== "paid" && r.status !== "failed").length;
     const links = paid.filter((r) => r.kind === "link" && r.ticket);
     const done = b.status === "done";
+    // why the run stopped: as it was just told, or after a reload as kept with the person it stopped at
+    const stopped = runError ?? (running || done ? null : (b.rows.find((r) => r.status === "queued" && r.error)?.error ?? null));
     const linkTotal = b.rows.filter((r) => r.kind === "link").length;
     const runSched = b.scheduleId ? sched.schedules.find((x) => x.id === b.scheduleId) : undefined;
     const runNext = runSched ? scheduleState(runSched, today) : null;
@@ -1164,10 +1166,10 @@ export function PayrollView() {
             </div>
           </header>
 
-          {runError && (
+          {stopped && (
             <p className="flex items-start gap-2.5 border-b border-line bg-warn-soft max-sm:px-5 py-3.5 text-[13px] leading-relaxed text-warn sm:px-7">
               <Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0 break-words">{runError}</span>
+              <span className="min-w-0 break-words">{stopped}</span>
             </p>
           )}
 
@@ -2212,7 +2214,8 @@ function RunRow({
           )}
         </p>
         {r.note && <PaymentNoteLine note={r.note} label="Private note" className="mt-0.5 text-[12.5px] text-soft" />}
-        {r.error && r.status !== "paid" && (
+        {/* why a waiting person wasn't paid is the run's own line, above the list */}
+        {r.error && r.status !== "paid" && r.status !== "queued" && (
           <p className={`mt-0.5 truncate text-[12px] ${checking ? "text-mute" : "text-danger"}`}>{r.error}</p>
         )}
       </div>
