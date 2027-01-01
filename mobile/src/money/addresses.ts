@@ -3,6 +3,7 @@ import { MONEY_LIVE } from '@/data/mode';
 
 import { MONEY_NETWORKS } from './config';
 import { useMoney } from './MoneyProvider';
+import { shortTag as cut } from './tag';
 
 /**
  * Addresses a person could send real money to. With real money on, they only
@@ -15,10 +16,8 @@ export function useReceiveAddress(): { tag: string | null; name: string | null }
   return MONEY_LIVE ? { tag: money.receiveTag, name: money.name } : { tag: me.address, name: me.name };
 }
 
-/** A Gloam address cut down for a line of text: gloamr1.MFkw…x5Ag. */
-export function shortTag(tag: string): string {
-  return tag.length > 22 ? `${tag.slice(0, 12)}…${tag.slice(-4)}` : tag;
-}
+/** This account's own address in a line of text, where nothing is being paid: gloamr1…K8X_…x5Ag. */
+export const shortTag = (tag: string) => cut(tag, 4);
 
 /**
  * Who is signed in, as the screens show it: the @name when there is one, else

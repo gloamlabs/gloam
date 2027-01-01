@@ -53,6 +53,7 @@ import { checkUsage, type Usage } from './linkUsage';
 import { clientFor } from './deposit';
 import type { EngineAnswer, MadeNote, PoolRef, RelayBody, SendKind, SpendNote } from './prover/types';
 import { isPqTag, lookupName, nameFromPayInput, tagPoint, type NameRecord } from './names';
+import { shortTag } from './tag';
 import { MaybeSent, blockNow, findLanded, receiptOf, type SpendMark } from './landing';
 import { OnTheWeb, PQ_COPY, SpendRefused } from './pq';
 import type { RecoveryKeys } from './recovery';
@@ -168,7 +169,7 @@ export function classifyRecipient(input: string): Recipient {
 
 /** The Gloam address a private payment seals to, or why it can't be paid (web onPrivateSend's checks). */
 export async function resolvePayee(r: Recipient, read: (name: string) => Promise<NameRecord | null | 'failed'> = lookupName): Promise<{ tag: string; label: string }> {
-  if (r.kind === 'gloam') return { tag: r.tag, label: `${r.tag.slice(0, 14)}…${r.tag.slice(-6)}` };
+  if (r.kind === 'gloam') return { tag: r.tag, label: shortTag(r.tag) };
   if (r.kind === 'name') {
     const rec = await read(r.name);
     if (rec === 'failed') throw new SpendRefused(`Could not check @${r.name} just now. Try again in a moment.`);

@@ -6,6 +6,8 @@
  * scripts/selftest-chain-send.mts.
  */
 
+import { shortTag } from '../tag';
+
 /**
  * Gloam's Solana treasury, where the cash-out fee goes: gloam.trade's
  * GLOAM_SOLANA_TREASURY (app/src/lib/solanaRings/cashOutFee.ts), a public
@@ -120,8 +122,8 @@ export function stellarPrivateProblem(v: string, own?: string): string | null {
   return null;
 }
 
-/** An address cut to its ends. A private one on Stellar keeps the gs1. they all start with, then the ends that tell it apart. */
-export const shortAddress = (a: string) => (/^gst?1\./.test(a) ? `${a.slice(0, a.indexOf('.') + 7)}…${a.slice(-6)}` : a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+/** An address cut to its ends. A Gloam address by what tells it apart (../tag). A private one on Stellar keeps the gs1. they all start with, then the ends that tell it apart. */
+export const shortAddress = (a: string) => (/^gloamr[0-9]+\./.test(a) ? shortTag(a) : /^gst?1\./.test(a) ? `${a.slice(0, a.indexOf('.') + 7)}…${a.slice(-6)}` : a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
 /** What the Stellar vault keeps of a cash out of `amount`, rounded down as it does (gloam.trade's cashOutFee). */
 export function stellarCashOutSplit(amount: bigint, feeBps: number): { out: bigint; fee: bigint } {

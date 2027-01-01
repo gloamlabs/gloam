@@ -26,6 +26,7 @@ import { whenOf } from '@/flows/PayrollApprovers';
 import { MONEY_NETWORKS, type MoneyNetwork } from '@/money/config';
 import { clientFor } from '@/money/deposit';
 import { approvalLinkKind, approvalMessage, cleanReason, readRequest, REASON_MAX, replyLink, shortAddr, signDecision, type RunApproval } from '@/money/payrollApproval';
+import { shortTag } from '@/money/tag';
 import { confirmWithBiometrics } from '@/security/biometrics';
 import { useSession } from '@/session';
 import { font, usePalette } from '@/theme';
@@ -250,7 +251,7 @@ export function PayrollApprove({ link, onClose, onBack }: { link: string; onClos
         <PayList
           title={title}
           unit={token.dollar ? undefined : token.symbol}
-          team={read.lines.map((l, i) => ({ id: `${i}`, name: l.name || 'No name', job: [l.payName ? `@${l.payName}` : l.kind === 'link' ? 'Paid with a link' : 'Gloam address', l.note].filter(Boolean).join(', '), pay: worth(l.amount) }))}
+          team={read.lines.map((l, i) => ({ id: `${i}`, name: l.name || 'No name', job: [l.payName ? `@${l.payName}` : l.kind === 'link' ? 'Paid with a link' : '', l.kind === 'link' || !l.recipient ? '' : shortTag(l.recipient, l.payName ? 6 : 8), l.note].filter(Boolean).join(', '), pay: worth(l.amount) }))}
         />
       ) : (
         <View style={{ paddingTop: 18 }}>

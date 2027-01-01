@@ -15,7 +15,8 @@ import type { Hex, PublicClient } from 'viem';
 
 import { networkOfNote } from './config';
 import { clientFor } from './deposit';
-import type { Incoming } from './incoming';
+import { codeKey, type Incoming } from './incoming';
+import { noteKey } from './vault/notes';
 import type { PhoneNote } from './vault/seal';
 
 const spentAbi = [
@@ -92,4 +93,55 @@ export async function openIncomingPayment(
     ...(item.part ? { part: item.part } : {}),
     ...(item.note ? { note: item.note } : {}),
   };
+}
+
+/** What a scan's codes came to. */
+export type OpenedScan = {
+  /** The notes that opened, one per payment. */
+  opened: PhoneNote[];
+  /** The noteKey of each payment that was real and has been spent since. */
+  spent: string[];
+  /** Real payments the vault couldn't be asked about this time, one per note: shown as arriving. */
+  waiting: Incoming[];
+};
+
+/**
+ * Goes through every code a scan found. A code that doesn't open its note goes into `never`
+ * and is not asked about again: a stranger can write one, so it is never shown as money on its
+ * way, and never keeps the payer's own code from being tried. One the engine couldn't check
+ * is left for the next scan.
+ */
+export async function openIncoming(
+  items: readonly Incoming[],
+  wallet: string,
+  engine: OpenEngine,
+  never: Set<string>,
+  opts: { client?: PublicClient; now?: number; live?: () => boolean } = {},
+): Promise<OpenedScan> {
+  const out: OpenedScan = { opened: [], spent: [], waiting: [] };
+  const settled = new Set<string>();
+  for (const item of items) {
+    if (opts.live && !opts.live()) break;
+    const key = noteKey(item);
+    if (settled.has(key) || never.has(codeKey(item))) continue;
+    let checked = false;
+    const got = await openIncomingPayment(item, wallet, {
+      openNote: async (...a) => {
+        const r = await engine.openNote(...a);
+        checked = true;
+        return r;
+      },
+    }, opts).catch(() => 'unread' as const);
+    if (got === null) never.add(codeKey(item));
+    else if (got === 'unread') {
+      if (!checked) continue;
+      out.waiting.push(item);
+      settled.add(key);
+    } else {
+      if (got === 'spent') out.spent.push(key);
+      else out.opened.push(got);
+      settled.add(key);
+    }
+  }
+  return out;
 }

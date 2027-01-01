@@ -70,6 +70,7 @@ import { notConfirmed } from '@/money/landing';
 import { classifyRecipient, feePercent, poolOf, readFeeBps, type CashOutPlan, type Pot } from '@/money/spend';
 import { clientFor } from '@/money/deposit';
 import { lookupName } from '@/money/names';
+import { shortTag } from '@/money/tag';
 import { CHAIN_NETWORK, chainList, chainNamed } from '@/money/chains/assets';
 import { useChains } from '@/money/chains/ChainsProvider';
 import { isChainRequest, readChainRequest } from '@/money/chains/requests';
@@ -99,7 +100,7 @@ const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}
 function draftWho(raw: string): string {
   const r = classifyRecipient(raw);
   if (r.kind === 'name') return `@${r.name}`;
-  if (r.kind === 'gloam') return `${r.tag.slice(0, 14)}…${r.tag.slice(-6)}`;
+  if (r.kind === 'gloam') return shortTag(r.tag);
   return short(raw);
 }
 

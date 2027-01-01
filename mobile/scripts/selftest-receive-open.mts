@@ -18,7 +18,7 @@ import { answer, attach, request } from '../src/money/prover/host';
 import { BRIDGE, RUNNER } from '../src/money/prover/page';
 import { SNARKJS_SOURCE } from '../src/money/prover/snarkjs.generated';
 import type { EngineAnswer } from '../src/money/prover/types';
-import { openIncomingPayment, receivedNoteId, type OpenEngine } from '../src/money/receiveOpen';
+import { openIncoming, openIncomingPayment, receivedNoteId, type OpenEngine } from '../src/money/receiveOpen';
 
 let checks = 0;
 const ok = (c: unknown, m: string) => {
@@ -132,6 +132,25 @@ ok((await openIncomingPayment(item({ secret: undefined }), wallet, engine, { cli
 ok((await openIncomingPayment(item({ amountWei: '0' }), wallet, engine, { client: vault(false) })) === null, 'a zero amount is left out');
 ok((await openIncomingPayment(item(), wallet, engine, { client: vault(true) })) === 'spent', 'a spent payment is told apart from a broken one');
 ok((await openIncomingPayment(item({ pool: '0x89d3042390204f57b8b4F8949D3c2203E4002164' }), wallet, engine, { client: vault(false) })) === null, 'another vault is left out');
+
+// Found in review, 1 January 2027: a stranger who sees a note land posts a made-up code for it before the payer's own.
+const made = item({ amountWei: '1', secret: '0x01', note: 'call support' });
+const never = new Set<string>();
+const both = await openIncoming([made, item()], wallet, engine, never, { client: vault(false) });
+ok(both.opened.length === 1 && both.opened[0].amountWei === '2000000' && both.opened[0].note === 'Dinner', "a stranger's code for the same note never hides the payer's");
+ok(both.waiting.length === 0 && never.size === 1, 'it is dropped, and not shown as money on its way');
+let asked = 0;
+const counting: OpenEngine = { openNote: async (...a) => { asked++; return engine.openNote(...a); } };
+const again = await openIncoming([made], wallet, counting, never, { client: vault(false) });
+ok(asked === 0 && again.opened.length === 0 && again.waiting.length === 0, 'and never checked again');
+const down = { readContract: async () => { throw new Error('offline'); } } as unknown as PublicClient;
+const held = await openIncoming([made, item()], wallet, engine, new Set(), { client: down });
+ok(held.opened.length === 0 && held.waiting.length === 1 && held.waiting[0].note === 'Dinner', "a real one the vault can't be asked about waits as arriving");
+const broken: OpenEngine = { openNote: async () => { throw new Error('engine'); } };
+const later = new Set<string>();
+const unread = await openIncoming([made, item()], wallet, broken, later, { client: vault(false) });
+ok(unread.waiting.length === 0 && later.size === 0, 'one the engine could not check is shown as nothing, and tried again');
+ok((await openIncoming([item(), item()], wallet, engine, new Set(), { client: vault(true) })).spent.length === 1, 'a spent payment is said once');
 
 console.log(`selftest-receive-open: ${checks} checks passed`);
 process.exit(0);

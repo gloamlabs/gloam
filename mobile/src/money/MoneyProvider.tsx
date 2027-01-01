@@ -54,7 +54,7 @@ import { moveAll, movableGroups, type MoveGroup, type MoveItem } from './move';
 import { findMyName } from './names';
 import { PasskeyBackupError, passkeyBackupPossible, passkeyKeys, passkeySecret } from './passkey';
 import { walletKeys, type JoinedKeys } from './walletKeys';
-import { openIncomingPayment } from './receiveOpen';
+import { openIncoming } from './receiveOpen';
 import {
   relayServer,
   executeCashOut,
@@ -433,6 +433,8 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
   const boardSeen = useRef<Set<string>>(new Set());
   // Payments the boards still show that were spent since: never "Arriving", and not checked again.
   const spentSince = useRef<Set<string>>(new Set());
+  /** Codes on the boards that don't open the note they name (receiveOpen openIncoming). */
+  const falseCodes = useRef<Set<string>>(new Set());
   // One history scan at a time: the first one reads every network's whole copy and can outlast the 60 s refresh.
   const scanning = useRef(false);
   const generation = useRef(0);
@@ -696,19 +698,15 @@ export function MoneyProvider({ children }: { children: ReactNode }) {
         const known = new Set([...seenOnChain.commitments, ...spentSince.current]);
         scanIncoming(ids, known)
           .then(async (list) => {
-            // Each payment that checks out in the engine becomes a note (the web's imp-rx- note); the rest stay "Arriving".
-            const opened: PhoneNote[] = [];
-            for (const item of list) {
-              const note = await openIncomingPayment(item, address, engine).catch(() => null);
-              if (!live()) return;
-              if (note === 'spent') spentSince.current.add(noteKey(item));
-              else if (note) opened.push(MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note);
-            }
+            // Each payment that checks out in the engine becomes a note (the web's imp-rx- note). One that does but
+            // can't be asked about now stays "Arriving"; a code that opens nothing is dropped for good.
+            const got = await openIncoming(list, address, engine, falseCodes.current, { live });
             if (!live()) return;
+            for (const key of got.spent) spentSince.current.add(key);
+            const opened = got.opened.map((note): PhoneNote => (MONEY_SEND_LIVE ? { ...note, pendingBackupId: backupKeys.id } : note));
             const added = opened.length && !phoneProblem ? await phoneNotes.add(opened).catch(() => 0) : 0;
             if (!live()) return;
-            const openedSet = new Set(opened.map(noteKey));
-            setIncoming(list.filter((i) => !openedSet.has(noteKey(i)) && !spentSince.current.has(noteKey(i))));
+            setIncoming(got.waiting);
             if (added) {
               // The refresh below drains the durable queue, also after a restart.
               // One quiet heads-up per scan: never the amount, never who.

@@ -411,11 +411,19 @@ async function take(c: PublicClient, net: MoneyNetwork, nets: MoneyNetwork[], op
   return { payments, seen: now };
 }
 
-/** Adds what a pass found to the slot; returns how many payments are new. */
+/**
+ * One code for a note: the note it names and what would open it. Anyone can post a message that
+ * names a note somebody else paid in, with a made-up secret, so a note can have several codes and
+ * only the one that opens it counts (receiveOpen.ts). None of them stands in for another.
+ */
+export const codeKey = (p: Pick<Incoming, 'chainId' | 'pool' | 'commitment' | 'asset' | 'amountWei' | 'secret'>) =>
+  `${p.chainId}:${p.pool.toLowerCase()}:${norm(p.commitment)}:${p.asset.toLowerCase()}:${p.amountWei}:${p.secret ? norm(p.secret) : ''}`;
+
+/** Adds what a pass found to the slot; returns how many codes are new. */
 function keep(slot: string, got: { payments: Incoming[]; seen: Map<string, Set<string>> }): number {
   const mine = found.get(slot) ?? [];
-  const have = new Set(mine.map((m) => norm(m.commitment)));
-  const fresh = got.payments.filter((p) => !have.has(norm(p.commitment)) && have.add(norm(p.commitment)));
+  const have = new Set(mine.map(codeKey));
+  const fresh = got.payments.filter((p) => !have.has(codeKey(p)) && have.add(codeKey(p)));
   found.set(slot, [...mine, ...fresh]);
   const all = handled.get(slot) ?? new Map<string, Set<string>>();
   for (const [note, texts] of got.seen) all.set(note, new Set([...(all.get(note) ?? []), ...texts]));
@@ -426,6 +434,8 @@ function keep(slot: string, got: { payments: Incoming[]; seen: Map<string, Set<s
 /**
  * Payments sealed to these receive keys, in the vault, and not in the backup
  * (`known`: the notes the backup already has, each by its noteKey). Newest first.
+ * A note can come more than once, with different codes: openIncoming (receiveOpen.ts)
+ * says which one opens it.
  */
 export async function scanIncoming(
   keys: BackupIdentity[],

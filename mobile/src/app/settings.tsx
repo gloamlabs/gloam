@@ -103,6 +103,10 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
   const saved = people.saved.length + people.wallets.length;
   const nameless = !web && !who.name && !PREVIEW_MONEY && Boolean(who.tag);
   const lock = LOCK.find((l) => l.value === s.prefs.autoLock)?.said ?? '';
+  // Less locked than it is: asked of whoever holds the phone, or an unlocked one in the wrong hands could drop the lock first.
+  const loosen = async (reason: string, apply: () => void) => {
+    if (!s.prefs.faceId || (await confirmWithBiometrics(reason))) apply();
+  };
   const recovery = !auth.live
     ? s.backedUp
       ? 'Backed up'
@@ -241,13 +245,13 @@ export default function Settings({ start = null }: { /** Opens on one of its pag
       {open === 'security' ? (
         <Tray page title="Security" stepKey="security" onClose={() => setOpen(null)}>
           <Lead title={s.prefs.faceId ? 'Locked when\nyou leave' : 'Open to anyone\nholding this phone'} />
-          <SettingRow first title={BIO_NAME} sub="To open the app, and for every send" right={<Toggle label={BIO_NAME} value={s.prefs.faceId} onChange={(v) => s.setPref('faceId', v)} />} />
+          <SettingRow first title={BIO_NAME} sub="To open the app, and for every send" right={<Toggle label={BIO_NAME} value={s.prefs.faceId} onChange={(v) => void (v ? s.setPref('faceId', v) : loosen(`Turn off ${BIO_NAME}`, () => s.setPref('faceId', v)))} />} />
           {s.prefs.faceId ? (
             <View style={{ paddingBottom: 16, gap: 10 }}>
               <T size={13} tone="soft">
                 Lock again when you leave
               </T>
-              <Segmented value={s.prefs.autoLock} options={LOCK} onChange={(v) => s.setPref('autoLock', v)} />
+              <Segmented value={s.prefs.autoLock} options={LOCK} onChange={(v) => void (LOCK.findIndex((l) => l.value === v) > LOCK.findIndex((l) => l.value === s.prefs.autoLock) ? loosen('Lock later when you leave', () => s.setPref('autoLock', v)) : s.setPref('autoLock', v))} />
             </View>
           ) : null}
           <SettingRow title="Hide amounts on open" sub="The glass is closed when you come in" right={<Toggle label="Hide amounts on open" value={s.prefs.hideOnOpen} onChange={(v) => s.setPref('hideOnOpen', v)} />} />
