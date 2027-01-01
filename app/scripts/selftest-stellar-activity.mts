@@ -24,6 +24,9 @@ import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk/base";
 
 const asked: string[] = [];
 globalThis.fetch = async (u) => { asked.push(String(u)); throw new Error("a request left the process: " + String(u)); };
+// The rows below are from 20 December 2026, and a row of another year shows its year in place
+// of its hour: the clock stands five days after them, whatever day this runs.
+Date.now = () => Date.parse("2026-12-25T10:00:00Z");
 const env = process.env as Record<string, string | undefined>;
 env.NEXT_PUBLIC_STELLAR_TESTNET = "1";
 env.NEXT_PUBLIC_STELLAR_APP_TESTNET = "1";
