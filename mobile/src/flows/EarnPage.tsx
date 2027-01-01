@@ -8,6 +8,7 @@ import { Dial } from '@/components/Dial';
 import { Fact } from '@/components/Facts';
 import { T } from '@/components/T';
 import { Tray } from '@/components/Tray';
+import { backAfter, CASH_OUT_FEE_PERCENT, daysToCover } from '@/data/fees';
 import { usd } from '@/data/mock';
 import { MARGIN } from '@/theme';
 
@@ -22,7 +23,7 @@ const dollars = (v: number) => {
 
 /**
  * Yields: how much of your cash to lend, and what that would come to. The rate is read from
- * Aave (money/earnRate) and the rest is arithmetic on it. Nothing is lent from here yet:
+ * Aave (money/earnRate) and the rest is arithmetic on it, with both fees taken off. Nothing is lent from here yet:
  * the button is off and the line above it says so.
  */
 export function EarnPage({ rate, cash, sealed, onClose }: { rate: { apy: number; says: string } | null; cash: number; sealed: boolean; onClose: () => void }) {
@@ -32,8 +33,8 @@ export function EarnPage({ rate, cash, sealed, onClose }: { rate: { apy: number;
   const [part, setPart] = useState(0.5);
   // Whole dollars, except all of it, which is all of it.
   const amount = part >= 1 ? most : Math.round(most * part);
-  const month = rate ? amount * (Math.pow(1 + rate.apy, 1 / 12) - 1) : 0;
-  const year = rate ? amount * rate.apy : 0;
+  const year = rate ? backAfter(amount, rate.apy, 1) - amount : 0;
+  const cover = rate ? daysToCover(rate.apy) : null;
   return (
     <Tray
       page
@@ -73,8 +74,9 @@ export function EarnPage({ rate, cash, sealed, onClose }: { rate: { apy: number;
         </View>
         <View style={{ marginTop: 20 }}>
           <Fact first label="Rate now" value={rate ? `${rate.says}% a year` : 'Not known yet'} />
-          <Fact label="In a month, about" value={rate ? `+${dollars(month)}` : 'Not known yet'} />
-          <Fact label="In a year, about" value={rate ? `+${dollars(year)}` : 'Not known yet'} />
+          <Fact label="Fees" value={`${CASH_OUT_FEE_PERCENT} in, ${CASH_OUT_FEE_PERCENT} out`} />
+          <Fact label="Earns them back in" value={cover ? `About ${cover} days` : 'Not known yet'} />
+          <Fact label="In a year, after fees" value={rate ? `${year < 0 ? '−' : '+'}${dollars(Math.abs(year))}` : 'Not known yet'} />
         </View>
         <T size={13} weight="medium" style={{ marginTop: 16 }}>
           You can lose money
