@@ -8,6 +8,7 @@ import { AppLink } from "@/components/AppLink";
 import { DocsLayout } from "@/components/DocsLayout";
 import { BRIDGE_MAX_USD, BRIDGE_MIN_USD, ETHEREUM_PRIVATE_MIN_USD, EXPENSIVE_ROUTE_MIN_USD, EXPENSIVE_ROUTE_SHARE } from "@/lib/bridge";
 import { CASH_OUT_FEE_PERCENT } from "@/lib/cashOutFee";
+import { NEAR_IN_ENABLED, NEAR_OUT_ENABLED } from "@/lib/nearIntents";
 
 export const metadata: Metadata = {
   title: "Money in and out across chains",
@@ -21,6 +22,9 @@ const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 /** "a, b or c" */
 const listedOr = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`);
+
+/** The chains NEAR Intents reaches a vault on (lib/nearIntents NEAR_VAULT_ASSETS). */
+const NEAR_ON = listed(["Robinhood Chain", "Base", "Ethereum", ...(BNB_ENABLED ? ["BNB Chain"] : [])]);
 
 /** What the bridge lands as on each chain that has one. */
 const LANDS = listed([
@@ -38,12 +42,12 @@ export default function DocsBridgePage() {
   return (
     <DocsLayout
       title="Money in and out across chains"
-      lede="How to add money that sits on another chain, and how to cash out to one. Relay moves the money, and you see every fee before you send."
+      lede={`How to add money that sits on another chain, and how to cash out to one. ${NEAR_IN_ENABLED ? "Relay or NEAR Intents moves" : "Relay moves"} the money, and you see every fee before you send.`}
       glance={[
         { label: "From", value: "Bitcoin, Solana, Tron, 22 EVM" },
         { label: "Lands as", value: BNB_ENABLED ? "USDG, USDC or USDT" : "USDG or USDC" },
         { label: "Per bridge", value: `${usd(BRIDGE_MIN_USD)} to ${usd(BRIDGE_MAX_USD)}` },
-        { label: "Run by", value: "Relay" },
+        { label: "Run by", value: NEAR_IN_ENABLED ? "Relay or NEAR Intents" : "Relay" },
       ]}
     >
       <p>
@@ -72,9 +76,32 @@ export default function DocsBridgePage() {
         transfer goes back there.
       </p>
 
+      {NEAR_IN_ENABLED && (
+        <>
+          <h2 id="near-intents">From ZEC, NEAR and other coins: two steps</h2>
+          <p>
+            On {NEAR_ON} there is a second route, through NEAR Intents. It takes ZEC, BTC,
+            SOL, NEAR, LTC and DOGE, USDC on Solana and NEAR, and USDT on Tron. You send the
+            coin to a one-time address, it lands in your wallet as the vault&apos;s
+            stablecoin, and you add it privately.
+          </p>
+          <p>
+            Send the exact amount before the time shown. Too little, too late, or a fill
+            under the minimum, and it goes back to the refund address you gave, less the
+            network fee. If the price improves while it fills, NEAR Intents may keep part of
+            the difference.
+          </p>
+          <p>
+            This route shows more than Relay&apos;s. Anyone with the deposit address can look
+            up the amount, the wallet it lands in and the refund address
+            {NEAR_OUT_ENABLED ? ", for a cash out too" : ""}.
+          </p>
+        </>
+      )}
+
       <h2 id="costs">What it costs</h2>
       <p>
-        Relay charges for the route, and Gloam can add up to 1%, shown on its own line. You
+        {NEAR_IN_ENABLED ? "Relay or NEAR Intents" : "Relay"} charges for the route, and Gloam can add up to 1%, shown on its own line. You
         see what you pay, the least that will arrive and every fee before you send. A
         transfer that would land under that minimum is refunded.
       </p>
@@ -92,13 +119,20 @@ export default function DocsBridgePage() {
         there. It costs the usual {CASH_OUT_FEE_PERCENT} plus Relay&apos;s fee, and you see
         what arrives before you confirm.
       </p>
+      {NEAR_OUT_ENABLED && (
+        <p>
+          On {NEAR_ON}, a cash out can also land as ZEC, BTC, SOL, NEAR, LTC or DOGE, as USDC
+          on NEAR or as USDT on Tron, through NEAR Intents. Zcash payouts go to a transparent
+          address, so they are public too.
+        </p>
+      )}
       <ul>
         <li>
           The app checks the price again right before your proof is made, and stops if it
           got worse.
         </li>
         <li>
-          If Relay can&apos;t deliver, the money goes back to your wallet on the chain you
+          If {NEAR_OUT_ENABLED ? "the route" : "Relay"} can&apos;t deliver, the money goes back to your wallet on the chain you
           cashed out from. That refund is public.
         </li>
         <li>

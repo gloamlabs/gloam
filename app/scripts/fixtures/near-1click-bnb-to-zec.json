@@ -1,0 +1,58 @@
+{
+  "asked": {
+    "dry": false,
+    "swapType": "EXACT_INPUT",
+    "slippageTolerance": 100,
+    "originAsset": "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near",
+    "depositType": "ORIGIN_CHAIN",
+    "destinationAsset": "nep141:zec.omft.near",
+    "amount": "99500000000000000000",
+    "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+    "recipientType": "DESTINATION_CHAIN",
+    "refundTo": "0x2222222222222222222222222222222222222222",
+    "refundType": "ORIGIN_CHAIN",
+    "deadline": "2026-12-24T00:01:18.759Z",
+    "quoteWaitingTimeMs": 3000,
+    "depositMode": "SIMPLE"
+  },
+  "answer": {
+    "quote": {
+      "amountIn": "99500000000000000000",
+      "amountInFormatted": "99.5",
+      "amountInUsd": "99.403783500000",
+      "minAmountIn": "99500000000000000000",
+      "amountOut": "13739564",
+      "amountOutFormatted": "0.13739564",
+      "amountOutUsd": "98.270857553600",
+      "minAmountOut": "13602168",
+      "timeEstimate": 150,
+      "refundFee": "10009679364443587",
+      "withdrawFee": "32000",
+      "deadline": "2026-12-27T00:01:18.759Z",
+      "timeWhenInactive": "2026-12-27T00:01:18.759Z",
+      "depositAddress": "0x593b2E329a329e9ff395963ad5adf90C35EDC294"
+    },
+    "quoteRequest": {
+      "dry": false,
+      "depositMode": "SIMPLE",
+      "swapType": "EXACT_INPUT",
+      "slippageTolerance": 100,
+      "originAsset": "nep141:bnb-0x55d398326f99059ff775485246999027b3197955.omdep.near",
+      "depositType": "ORIGIN_CHAIN",
+      "destinationAsset": "nep141:zec.omft.near",
+      "amount": "99500000000000000000",
+      "refundTo": "0x2222222222222222222222222222222222222222",
+      "refundType": "ORIGIN_CHAIN",
+      "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+      "recipientType": "DESTINATION_CHAIN",
+      "deadline": "2026-12-24T00:01:18.759Z",
+      "confidentiality": "public",
+      "quoteWaitingTimeMs": 3000,
+      "insured": false,
+      "appFees": []
+    },
+    "signature": "ed25519:5emPEee6ND3LNuhDNiSeBR12i7zPKVRdvKRVLsKKjVFLMCS98Zqpon3ne3XZ2zmUKiHdAD6AnYHZSE6RY7VrohRy",
+    "timestamp": "2026-12-23T22:01:19.308Z",
+    "correlationId": "567189a4-ad59-42de-9140-75d1fa9bf3a3"
+  }
+}
