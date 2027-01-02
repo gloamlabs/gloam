@@ -80,7 +80,7 @@ export function lazyWalletConnect(): CreateConnectorFn | null {
     isNewChainsStale: false,
     metadata: {
       name: "Gloam",
-      description: "Private stablecoin payments",
+      description: "Private Finance on Public Chains",
       // the page's own origin, which wallets check against what they are shown
       url: typeof window === "undefined" ? "https://www.gloam.trade" : window.location.origin,
       icons: ["https://www.gloam.trade/icon.png"],

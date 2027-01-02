@@ -60,7 +60,7 @@ function body(): string {
   const chains = liveMainnetNames();
   return `# Gloam
 
-> Private finance on public chains. Gloam supports ${SITE_MAINNET_COUNT}. Its EVM vaults give people and AI agents a private stablecoin balance on ${chains}: hold, pay, get paid${swapsPausedForMove() ? " and run payroll" : ", run payroll and swap"}, with amounts and payees hidden from the public chain. It is self-custodial: zero-knowledge proofs are made on the user's own device, and nobody, including the Gloam team, can move a user's money.
+> Private Finance on Public Chains. Gloam supports ${SITE_MAINNET_COUNT}. Its EVM vaults give people and AI agents a private stablecoin balance on ${chains}: hold, pay, get paid${swapsPausedForMove() ? " and run payroll" : ", run payroll and swap"}, with amounts and payees hidden from the public chain. It is self-custodial: zero-knowledge proofs are made on the user's own device, and nobody, including the Gloam team, can move a user's money.
 
 - Adding money and cashing out are public transfers. Everything in between (balances, private payments, payroll, swaps) stays private.
 - Private payments are free. Cashing out costs ${CASH_OUT_FEE_PERCENT}. A payroll run pays the network cost of sending it, shown before it starts. The Gloam relay can send private transactions for the user, so their wallet doesn't appear next to them.
@@ -90,7 +90,7 @@ ${DOCS.map(([path, title, about]) => `- [${title}](${SITE}${path}): ${about}`).j
 - [Wallet X-ray](${SITE}/xray): paste an address and see what anyone can already read about it
 - [Transparency](${SITE}/transparency): what each vault holds, read live from the chain
 - [Verify a proof](${SITE}/verify)
-- [Whitepaper](${SITE}/whitepaper): the thesis, one private balance that pays today and earns, borrows and trades next, with what is live and what is not
+- [Whitepaper](${SITE}/whitepaper): the thesis, one private balance that pays, earns, borrows and trades, with what is live and what is not
 - [Private yield](${SITE}/whitepaper/private-yield): a draft paper on a private balance that earns; not open yet
 - [Security](${SITE}/security)
 - [$GLOAM](${SITE}/token)

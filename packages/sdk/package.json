@@ -2,7 +2,7 @@
   "name": "@gloamtrade/sdk",
   "version": "0.18.0",
   "type": "module",
-  "description": "Gloam SDK for private stablecoin payments on EVM networks, Solana and Starknet. Build shielded balances and selective disclosure into apps and agents.",
+  "description": "Gloam SDK: private finance on public chains, for EVM networks, Solana and Starknet. Build shielded balances and selective disclosure into apps and agents.",
   "license": "MIT",
   "author": {
     "name": "Gloam Labs",

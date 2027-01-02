@@ -13,8 +13,8 @@ import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import { SHOW_TESTNETS } from "@/lib/showTestnets";
 import "./globals.css";
 
-const siteTitle = "Gloam · Private finance on public chains";
-const siteDescription = `One private balance for stablecoins: hold, pay, run payroll and swap on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}).${SHOW_TESTNETS ? " Try Gloam on testnet first." : ""}`;
+const siteTitle = "Gloam · Private Finance on Public Chains";
+const siteDescription = `One private balance: hold, pay, run payroll and swap on ${SITE_MAINNET_COUNT} (${SITE_MAINNET_NAMES}).${SHOW_TESTNETS ? " Try Gloam on testnet first." : ""}`;
 
 /**
  * The live host is www (the apex redirects there), so absolute URLs in link

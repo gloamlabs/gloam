@@ -532,7 +532,7 @@ ${blocksToEmailHtml(lead ? blocks.slice(1) : blocks)}
 <tr><td class="gl-pad" style="padding:8px 40px 36px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="gl-rule" style="border-top:1px solid ${LINE};padding-top:20px;">
 <p class="gl-ink" style="margin:0;font-size:15px;line-height:22px;font-weight:500;color:${INK};font-family:${FONT};">Gloam</p>
-<p class="gl-mute" style="${small}">Private finance on public chains.</p>
+<p class="gl-mute" style="${small}">Private Finance on Public Chains.</p>
 </td></tr></table>
 </td></tr>
 </table>
@@ -559,7 +559,7 @@ ${blocksToEmailHtml(lead ? blocks.slice(1) : blocks)}
     "You get Gloam updates because you signed up on gloam.trade or entered a Gloam contest.",
     `Unsubscribe: ${input.unsubscribeUrl}`,
     `View on the web: ${input.webUrl}`,
-    "Gloam, private finance on public chains. https://www.gloam.trade",
+    "Gloam, Private Finance on Public Chains. https://www.gloam.trade",
     `${COMPANY_NAME}, ${COMPANY_ADDRESS}`,
     "",
   ].join("\n");

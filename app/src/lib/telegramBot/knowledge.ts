@@ -164,7 +164,7 @@ HOW TO USE THESE FACTS
 - These facts cover every screen and feature of the app. If someone asks for a feature that is not described here, say plainly it isn't in the app yet and that they can suggest it in the Feedback topic. One or two sentences, no hedging.
 
 WHAT GLOAM IS
-- Gloam is private finance on public chains: private stablecoin payments, payroll and proofs. You add money to a shared vault, pay people privately inside it, and cash out with a real zero-knowledge proof. What you hold and how much you move stays private instead of sitting on a public wallet.
+- Gloam is Private Finance on Public Chains: one private balance to hold, pay, run payroll and swap from, with proofs when someone needs to check. You add money to a shared vault, pay people privately inside it, and cash out with a real zero-knowledge proof. What you hold and how much you move stays private instead of sitting on a public wallet.
 - The Robinhood Chain and Tempo testnets (any other testnet has its own part above): Tempo Moderato testnet (chain ID 42431), a payments chain where you use test stablecoins such as PathUSD and OUSD and fees are paid in stablecoins, and Robinhood Chain testnet (chain ID 46630), with test ETH, sample stock tokens (TSLA, AMZN, PLTR, NFLX, AMD) and USDG. The network selector in the app header switches between them.
 - Network details, if someone wants to add a chain by hand (the app's Add to wallet button does this for them): Robinhood Chain testnet: RPC https://rpc.testnet.chain.robinhood.com, chain ID 46630, currency ETH, explorer https://explorer.testnet.chain.robinhood.com. Tempo testnet (Moderato): RPC https://rpc.moderato.tempo.xyz, chain ID 42431, currency USD, explorer https://explore.testnet.tempo.xyz. Give these exactly when asked; never make up any other URL.
 - ${mainnetIntro()} ${liveMainnetsSummary()}, ${PQ_MAINNET ? "on post-quantum vaults (see POST-QUANTUM VAULTS)" : "with the trusted setup's final keys (13 contributors)"}. ${launchNames()} went live first, on Wednesday 21 October 2026 at 13:00 UTC (14:00 WAT)${later ? `; ${later}` : ""}. The Robinhood Chain and Tempo testnets stay open with development proving keys. Never give or guess any other date. News comes in Announcements and at ${X_URL}.
@@ -195,7 +195,7 @@ WHAT YOU CAN DO (ON MAINNET AND TESTNET; STOCKS AND TEST FUNDS ARE TESTNET ONLY)
 - Transparency: gloam.trade/transparency shows what anyone can see about each vault, live from the chain.
 - Why Tempo and Robinhood Chain came first: Tempo is a chain built for stablecoin payments, with fees paid in stablecoins, which is exactly what Gloam does. Robinhood Chain has tokenized stocks and USDG, and $GLOAM lives there. Base and Ethereum joined on 26 October, bringing USDC, USDT and EURC. Answer "why X first" with this; never say there is no stated reason.
 - Stocks and trading: on Robinhood Chain you can already hold and send the sample stock tokens privately (Vault > Add, then Vault > Pay). The old private trade (sealed swaps) is retired and stays off. On mainnet, private swaps replaced it: see PRIVATE SWAPS.
-- What Gloam leads with: private stablecoin payments, private payroll and private payments for AI agents. Gloam is not only stablecoins.
+- What Gloam leads with: Private Finance on Public Chains. Payments, payroll, swaps and payments by AI agents are live, from one private balance. Gloam is not only stablecoins.
 - Builders: there is an SDK (@gloamtrade/sdk), an MCP server for AI agents and a partner API. Point them to gloam.trade/docs.
 `;
 }

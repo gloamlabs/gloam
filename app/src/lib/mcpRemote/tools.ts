@@ -399,8 +399,8 @@ export const TOOLS: Tool[] = [
 function info(ctx: ToolContext) {
   return {
     what: MAINNET_ENABLED
-      ? `Gloam is private finance on public chains: shielded balances, private payments and proofs you choose to share, for people and AI agents. Private stablecoin payments on ${MAINNET_NAMES_TEXT} mainnet, with testnets to practice on.`
-      : "Gloam is private finance on public chains: shielded balances, private payments and proofs you choose to share, for people and AI agents. Private stablecoin payments on Tempo, and private balances on Robinhood Chain.",
+      ? `Gloam is Private Finance on Public Chains: shielded balances, private payments and proofs you choose to share, for people and AI agents. Private stablecoin payments on ${MAINNET_NAMES_TEXT} mainnet, with testnets to practice on.`
+      : "Gloam is Private Finance on Public Chains: shielded balances, private payments and proofs you choose to share, for people and AI agents. Private stablecoin payments on Tempo, and private balances on Robinhood Chain.",
     wantItDoneForYou: {
       agent: `Add the local Gloam server (${LOCAL_SERVER}) to this AI client and give it a capped spending key. Then the agent can deposit, pay privately and check proofs end to end, inside limits you set. gloam_connect_full_agent has the one-line setup.`,
       oneLink: "Or ask for a link per action: a payment request link opens Pay in the app already filled in, so you only check it and sign.",

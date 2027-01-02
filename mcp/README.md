@@ -1,6 +1,6 @@
 # @gloamtrade/mcp
 
-Private stablecoin payments for AI agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium and BNB Chain, powered by [`@gloamtrade/sdk`](../packages/sdk). The agent pays x402 and MPP resources, holds a shielded balance and gets paid, within spending limits it cannot lift: off-chain limits this server checks, and on Tempo an access key whose cap the protocol enforces.
+Private finance for AI agents on Tempo, Robinhood Chain, Base, Ethereum, Elysium and BNB Chain, powered by [`@gloamtrade/sdk`](../packages/sdk). The agent pays x402 and MPP resources, holds a shielded balance and gets paid, within spending limits it cannot lift: off-chain limits this server checks, and on Tempo an access key whose cap the protocol enforces.
 
 Live on mainnet on Tempo (`4217`) and Robinhood Chain (`4663`) since 21 October 2026, and on Base (`8453`) and Ethereum (`1`) since 26 October 2026 (from 0.6.1), and on Elysium (`99901`) since 9 November 2026 (`elysium-mainnet`, USDC only, gas in HYPE; from 0.9.0), and on BNB Chain (`56`) since 19 November 2026 (from 0.10.0). Since 9 December 2026 each of these mainnets has a new vault that checks post-quantum proofs (hash-based, no trusted setup); from 0.14.1 deposits and new notes go there, and `gloam_move_to_new_vault` moves notes across from the original vault. Robinhood gives agents an MCP server for **public** trading. Gloam gives them one for **private** payments, so who an agent pays, and how much, stays off the public chain.
 

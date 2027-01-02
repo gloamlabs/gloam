@@ -242,7 +242,7 @@ export function PayrollInvoice({
             </div>
 
             <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-[12px] text-mute">
-              <span>Gloam, private finance on public chains</span>
+              <span>Gloam, Private Finance on Public Chains</span>
               <span>gloam.trade</span>
             </footer>
           </div>
