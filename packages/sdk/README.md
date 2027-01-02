@@ -1,6 +1,6 @@
 # @gloamtrade/sdk
 
-**Private stablecoin payments for apps and agents on eight mainnets.**
+**Private finance for apps and agents, on eight mainnets.**
 
 The core SDK supports Gloam’s six EVM vault networks (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Use the [Solana](#solana) and [Starknet](#starknet) modules for their native privacy pools. Each network has its own privacy and fee model.
 

@@ -2,7 +2,7 @@ import { docsCard } from "@/lib/docsCard";
 import { PaperArt } from "@/lib/docsCardArt";
 
 const title = "The Gloam blog";
-const subtitle = "Private finance on public chains, and what we ship.";
+const subtitle = "Private Finance on Public Chains, and what we ship.";
 
 export const alt = `${title}: ${subtitle}`;
 export { size, contentType } from "@/lib/docsCard";

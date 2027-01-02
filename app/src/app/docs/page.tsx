@@ -19,20 +19,20 @@ const MAINNETS = liveMainnetNames();
 
 export const metadata: Metadata = {
   title: "Docs",
-  description: `Gloam docs: private finance on public chains, on ${SITE_MAINNET_NAMES}. What it does, how to use it, how to build on it, and what stays public.`,
+  description: `Gloam docs: Private Finance on Public Chains, on ${SITE_MAINNET_NAMES}. What it does, how to use it, how to build on it, and what stays public.`,
 };
 
 export default function DocsOverviewPage() {
   return (
     <DocsLayout
       title="Docs"
-      lede="Gloam is private finance on public chains. These pages are for people who use it, developers who build on it, and anyone checking how it works."
+      lede="Gloam is Private Finance on Public Chains. These pages are for people who use it, developers who build on it, and anyone checking how it works."
     >
       <h2 id="what">What Gloam does</h2>
       <p>
         On a public chain, anyone can read who you pay and how much. Gloam gives
-        you a private balance instead. You add stablecoins to a shared vault, pay
-        people inside it, and cash out to any wallet. When someone needs to check
+        you a private balance instead. Add money once, then pay people, run
+        payroll and swap from it, and cash out to any wallet. When someone needs to check
         a payment or a balance, you can prove that one fact to them.
       </p>
       <p>

@@ -188,8 +188,8 @@ const FINANCE: { title: string; body: string; stands: string; live?: boolean }[]
   { title: "Pay", body: "People, teams and agents, without showing who or how much.", stands: "Live", live: true },
   { title: "Payroll", body: "Everyone paid from one private balance.", stands: "Live", live: true },
   { title: "Swap", body: "Who swapped stays private. The coins and amounts are public.", stands: "Live", live: true },
-  { title: "Earn", body: "Hold a share of a lending vault. Nobody sees whose it is.", stands: "Tested, not open" },
-  { title: "Borrow and trade", body: "The position stays public. Its owner does not have to.", stands: "Planned" },
+  { title: "Yields", body: "Hold a share of a lending vault. Nobody sees whose it is.", stands: "In testing" },
+  { title: "Borrow and trade", body: "The position stays public. Its owner does not have to.", stands: "In design" },
 ];
 
 export function Landing() {
@@ -204,11 +204,11 @@ export function Landing() {
             <FlowField />
             <CursorReveal />
             <div className="relative z-10 max-w-[720px]">
-              <h1 className="t-display-xl">Private finance on public chains</h1>
+              <h1 className="t-display-xl">Private Finance on Public Chains</h1>
               <p className="mt-6 max-w-[46ch] text-[18px] leading-[1.55] text-soft sm:text-[18px]">
-                For people and teams who live on stablecoins, and the agents that
-                work for them. Hold, pay, run payroll and swap from one private
-                balance. Earning comes next.
+                Public chains keep every book open. Gloam keeps yours closed.
+                Hold, pay, run payroll and swap from one private balance, built
+                for people, teams and the agents that work for them.
               </p>
               <div className="mt-8 flex flex-wrap gap-2">
                 <AppLink href="/app" className="btn btn-ink btn-lg">
@@ -333,7 +333,7 @@ export function Landing() {
           <div className="grid gap-12 lg:grid-cols-[1fr_2fr]">
             <div>
               <h2 id="finance" className="t-display-l max-w-[13ch]">
-                One private balance, more to do with it
+                One private balance runs all of it
               </h2>
               <Link href="/whitepaper" className="gl-arrowlink mt-6">
                 Read the whitepaper <span aria-hidden>→</span>
@@ -435,7 +435,7 @@ export function Landing() {
           <div className="theme-dark gl-panel grid gap-10 border border-transparent bg-[#0b0c0e] px-6 py-12 text-foreground dark:border-line dark:bg-panel sm:px-12 sm:py-16 lg:grid-cols-[1fr_1.1fr] lg:items-center">
             <div className="relative min-w-0">
               <h2 className="t-display-l max-w-[15ch] text-foreground">
-                Add private payments to anything
+                Put private finance in your app
               </h2>
               <p className="mt-5 max-w-[48ch] text-[17px] leading-[1.6] text-mute sm:text-[18px]">
                 The SDK gives any app or agent private balances, private
@@ -485,11 +485,10 @@ export function Landing() {
           <div className="grid gap-12 lg:grid-cols-[1fr_2fr]">
             <div>
               <h2 id="whats-new" className="t-display-l max-w-[13ch]">
-                Private payments you can prove
+                Finance you can prove
               </h2>
               <p className="mt-5 max-w-[38ch] text-[15px] leading-relaxed text-mute">
-                Gloam is not new cryptography. It is a new building block for
-                finance.
+                Show one fact to one reader. Everything else stays yours.
               </p>
             </div>
             <div className="grid gap-10 sm:grid-cols-3">

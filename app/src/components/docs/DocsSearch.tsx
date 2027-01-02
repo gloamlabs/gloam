@@ -343,7 +343,7 @@ const PAGE_META: Record<string, PageMeta> = {
     headings: ["Thesis: hold the share", "How it works", "What shows, and what doesn’t", "What you still have to trust", "What we have tested", "What it costs", "Roadmap"],
   },
   "/whitepaper": {
-    description: "Private finance on public chains: one private balance that pays today, and earns, borrows and trades next.",
+    description: "Private Finance on Public Chains: one private balance that pays, earns, borrows and trades, and the rule for what can be private.",
     keywords: ["paper", "thesis", "private finance", "defi", "yield", "borrow", "trade", "architecture", "threat model", "research", "novel", "compare", "one owner"],
     headings: [],
   },

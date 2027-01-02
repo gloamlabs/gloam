@@ -46,7 +46,7 @@ export default function BlogPage() {
         <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-5 pt-10 sm:pt-14">
           <div>
             <h1 className="text-[36px] leading-[1.1] tracking-[-0.03em] text-foreground sm:text-[48px]">Blog</h1>
-            <p className="mt-2.5 text-balance text-[15.5px] text-mute">Private finance on public chains, and what we ship.</p>
+            <p className="mt-2.5 text-balance text-[15.5px] text-mute">Private Finance on Public Chains, and what we ship.</p>
           </div>
           <a href={X_URL} target="_blank" rel="noreferrer" className="btn btn-ink max-sm:hidden">
             Follow {X_HANDLE}

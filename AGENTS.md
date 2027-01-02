@@ -1,8 +1,8 @@
 # Gloam
 
-**Thesis: Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is public. Gloam makes them private, and lets the payer prove exactly what someone needs to see.**
+**Thesis: Private Finance on Public Chains. A market has to be public to be checked. Its owners do not. Gloam is one private balance to hold, pay, run payroll and swap from, and it lets the owner prove exactly what someone needs to see.**
 
-Tagline: private by default, provable on demand. Hero line: private finance on public chains.
+Tagline: private by default, provable on demand. Hero line: Private Finance on Public Chains. Never introduce Gloam as private payments or private stablecoin payments: those are parts of it. Say what is live and what is in testing, never "comes next".
 
 - Lead with stablecoin payments, payroll and agent payments, on six mainnets: Robinhood Chain and Tempo since 21 October 2026, Base and Ethereum since 26 October 2026, Elysium since 9 November 2026, BNB Chain since 19 November 2026, with the testnets next to them (Elysium and BNB Chain have no Gloam testnet yet).
 - Why the tech fits: a payment has one owner, so the owner proves it on their own device with zero-knowledge proofs and nobody else holds a key. Committee systems (Zama FHE, Arcium MPC) and operator systems (Tempo Zones) suit shared secrets, not single-owner payments.
@@ -66,6 +66,6 @@ Mainnet (post-quantum vaults since 8-9 December 2026, older notes in the origina
 - Two key sets: testnet verifiers hold the dev keys (`contracts/src/verifiers/*`, `app/public/circuits/*`), mainnet the ceremony's final keys (`contracts/src/verifiers/final/*`, `app/public/circuits/final/*`). Each network names its set (`GloamNetwork.ceremony`); a mainnet entry sets `"production"`. `script/KeyCheckProofs.sol` (regenerate with `node contracts/circuits/scripts/gen-key-fixtures.mjs`) proves which keys a verifier holds.
 - Brand: monochrome with a green tint (`#2e7d53` light, `#8fd3ad` dark), Aeonik, light and dark. Calm, spacious, plain-language.
 - Secrets server-side only.
-- If it does not serve private payments for people, teams and agents on the chains Gloam runs on, it waits.
+- If it does not serve private finance for people, teams and agents on the chains Gloam runs on, it waits.
 - Docs live in-app (`app/src/app/docs`). Do **not** create a separate docs project or `docs.gloam.trade`.
 - Commit = commit + push to `main` for product work.

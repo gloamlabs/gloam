@@ -32,7 +32,7 @@ const S = {
   one: { id: "one-balance", n: "13", title: "One balance", short: "One balance" },
   trust: { id: "trust", n: "14", title: "What you still have to trust", short: "Trust and failure" },
   evidence: { id: "evidence", n: "15", title: "Evidence", short: "Evidence" },
-  next: { id: "next", n: "16", title: "The order we build in", short: "What comes next" },
+  next: { id: "next", n: "16", title: "The order we build in", short: "Order of work" },
   refs: { id: "references", n: "17", title: "Related work and references", short: "References" },
 } satisfies Record<string, PaperSection>;
 
@@ -63,13 +63,13 @@ export function PaperBody() {
     <>
       <Sec
         s={S.abstract}
-        lede="On a public chain, every holding is a public statement. This paper describes a private balance that can pay and earn, and later borrow and trade, while the markets underneath keep their books open."
+        lede="On a public chain, every holding is a public statement. This paper describes a private balance that pays, earns, borrows and trades while the markets underneath keep their books open."
       >
         <p>
           Lend from a public address and anyone can read how much you lend, since when, and what you have made. Whoever learns the address learns the rest: an employer, a rival, a landlord, a thief. So people choose. They earn in the open, or they keep their money private and it earns nothing.
         </p>
         <p>
-          Gloam is a self-custodial private balance for stablecoins. Payments, payroll, swaps, proofs and payments by AI agents are live today. This paper sets out the next step, which we call private finance, and one rule for deciding what can be private at all.
+          Gloam is a self-custodial private balance for stablecoins. Payments, payroll, swaps, proofs and payments by AI agents are live today. This paper extends that balance to the rest of finance, and gives one rule for deciding what can be private at all.
         </p>
         <p className="pp-pull">A market has to be public to be checked. Its owners do not.</p>
         <p>
@@ -82,7 +82,7 @@ export function PaperBody() {
           widths={["27%", "53%", "20%"]}
           rows={[
             ["Pay, payroll, swaps, proofs, agent payments", <>Vaults on {PQ_MAINNET_NAMES}, with post-quantum proofs since 9 December 2026{POOLS ? <>; {POOLS} on each network&#39;s own privacy pool</> : null}</>, <Stand key="s" on>Live</Stand>],
-            ["Yields", "Deposit, payment and cash out on a copy of Base, against the live vault and a live lending vault, 29 December 2026", <Stand key="s">Tested, not open</Stand>],
+            ["Yields", "Deposit, payment and cash out on a copy of Base, against the live vault and a live lending vault, 29 December 2026", <Stand key="s">In testing</Stand>],
             ["Staked coins", "Same contract path as yields. No test of its own yet", <Stand key="s">Designed</Stand>],
             ["Borrowing", "Section 11", <Stand key="s">Outline</Stand>],
             ["Trading with leverage", "Section 12", <Stand key="s">Research</Stand>],
@@ -481,8 +481,10 @@ cat ../packages/pq-prover/DESIGN.md     # section 6, worked in full`}</code>
           </li>
         </ol>
         <p>Each step goes into the SDK as it opens. There are no dates here, because a review takes as long as it takes.</p>
-        <h3>Not decided</h3>
-        <p>Whether Gloam takes a part of the interest, and how much. Whether money earns by itself or only when asked. Which network and which market come after the first.</p>
+        <h3>The fee</h3>
+        <p>Yields carries 0.5% going in and 0.5% coming out. The month in section 2 was run before that was set, so it shows only the fee coming out.</p>
+        <h3>Still open</h3>
+        <p>Whether money earns by itself or only when asked. Which network and which market follow the first.</p>
         <h3>Not claimed</h3>
         <p>
           We do not claim that a position is invisible, that a rate will last, that funds are insured, or that these ideas began with us. Nothing here is an offer, or advice about what to do with your money. Rules on yield and trading products differ between countries, and we will not open one where we may not.

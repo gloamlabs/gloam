@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Gloam",
     short_name: "Gloam",
-    description: "Private stablecoin payments for people, teams and agents.",
+    description: "Private Finance on Public Chains.",
     start_url: "/app",
     display: "standalone",
     background_color: "#ffffff",

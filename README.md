@@ -2,9 +2,9 @@
 
 # Gloam
 
-### Private finance on public chains. Private stablecoin payments for people, teams and AI agents: private by default, provable on demand.
+### Private Finance on Public Chains. Hold, pay, run payroll and swap from one private balance. Private by default, provable on demand.
 
-[gloam.trade](https://gloam.trade) · [App](https://gloam.trade/app) · [Verify a proof](https://gloam.trade/verify) · [Research report and deck](https://gloam.trade/pitch) · [How Gloam compares](https://gloam.trade/docs/compare) · [Docs](https://gloam.trade/docs) · [Whitepaper](https://gloam.trade/whitepaper) · [@gloamfi](https://x.com/gloamfi)
+[gloam.trade](https://gloam.trade) · [App](https://gloam.trade/app) · [Verify a proof](https://gloam.trade/verify) · [Pitch deck](https://gloam.trade/pitch) · [How Gloam compares](https://gloam.trade/docs/compare) · [Docs](https://gloam.trade/docs) · [Whitepaper](https://gloam.trade/whitepaper) · [@gloamfi](https://x.com/gloamfi)
 
 **Eight mainnets** · Robinhood Chain `4663` · Tempo `4217` · Base `8453` · Ethereum `1` · Elysium `99901` · BNB Chain `56` · Solana · Starknet
 
@@ -14,13 +14,13 @@
 
 ---
 
-Stablecoins are becoming how businesses and AI agents pay each other, and every one of those payments is public. Gloam makes them private, and lets the payer prove exactly what someone needs to see: a balance above a figure, that a payment was made, or a payroll total, to one named reader, with an expiry. Gloam supports eight mainnets. Six use Gloam’s EVM vaults (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Solana and Starknet use their own privacy pools. [Privacy and fees vary by network](https://gloam.trade/docs/chain). With an EVM vault you can pay anyone privately, send money as a claim link, run payroll, swap straight from the private balance (who swapped stays private; the tokens and amounts are public, like any DEX trade), and cash out at once or privately in pieces over time.
+Public chains keep every book open. Gloam keeps yours closed: one private balance for people, teams and AI agents to hold, pay, run payroll and swap from. When someone needs to check, you prove exactly what they need to see: a balance above a figure, that a payment was made, or a payroll total, to one named reader, with an expiry. Gloam supports eight mainnets. Six use Gloam’s EVM vaults (Robinhood Chain, Tempo, Base, Ethereum, Elysium and BNB Chain). Solana and Starknet use their own privacy pools. [Privacy and fees vary by network](https://gloam.trade/docs/chain). With an EVM vault you can pay anyone privately, send money as a claim link, run payroll, swap straight from the private balance (who swapped stays private; the tokens and amounts are public, like any DEX trade), and cash out at once or privately in pieces over time.
 
 **Why one owner matters.** Privacy splits into two jobs. Shared secrets (sealed auctions, order books, lending pools) need someone to compute on many people's hidden data, so FHE and MPC networks such as Zama and Arcium use a committee that holds keys. In a Gloam vault, a payment has one owner, so the owner proves it on their own device with zero-knowledge proofs, and nobody else ever holds a key. If a committee or operator is breached, everyone can be exposed, past payments included. If one owner's device is breached, one person is. Gloam does not invent new cryptography: it uses the proven ZK maths of the Zcash lineage and builds the payments product on top. Full comparison with Zama, Arcium, Tempo Zones, Helius Privacy and Railgun: [gloam.trade/docs/compare](https://gloam.trade/docs/compare).
 
 ## What is new
 
-Gloam is not new cryptography. It is a new building block for finance: private payments you can prove. As far as our research found, three parts are new:
+Gloam is not new cryptography. It is a new building block: finance you can prove. As far as our research found, three parts are new:
 
 1. **Payroll total proof.** `payroll_total` proves a run of up to 32 payments adds up to exactly a total, all funded by the prover, without showing who got what. We found nothing like it.
 2. **Proofs scoped to one reader.** The label (who the proof is for), expiry, chain and pool are hashed into a public `context` input bound into the `solvency`, `receipt` and `payroll_total` proofs. Change the label and the proof fails. Anyone can check one in a browser, with no wallet, at [`/verify`](https://gloam.trade/verify). Viewing keys, the usual alternative, show a whole history and cannot be taken back.
